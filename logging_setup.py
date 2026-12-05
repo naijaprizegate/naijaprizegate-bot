@@ -33,20 +33,28 @@ class SecretFilter(logging.Filter):
         re.IGNORECASE,
     )
 
-    def filter(self, record):
-        msg = str(record.msg)
-        msg = self.TOKEN_PATTERN.sub("[SECRET]", msg)
-        msg = self.KEY_PATTERN.sub("[REDACTED]", msg)
-        record.msg = msg
 
-        if record.args:
+    def filter(self, record):
+        def redact(value):
+            if isinstance(value, str):
+                value = self.TOKEN_PATTERN.sub("[SECRET]", value)
+                value = self.KEY_PATTERN.sub("[REDACTED]", value)
+            return value
+
+        record.msg = redact(str(record.msg))
+
+        if isinstance(record.args, dict):
+            record.args = {
+                key: redact(value)
+                for key, value in record.args.items()
+            }
+        elif isinstance(record.args, tuple):
             record.args = tuple(
-                self.TOKEN_PATTERN.sub("[SECRET]", str(a))
-                for a in record.args
+                redact(value)
+                for value in record.args
             )
 
         return True
-
 
 # ------------------------------------------------
 # Configure root logger

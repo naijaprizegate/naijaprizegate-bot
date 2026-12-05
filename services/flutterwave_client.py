@@ -535,18 +535,26 @@ async def verify_payment(tx_ref: str) -> dict[str, Any]:
             response.raise_for_status()
             fw_response = response.json()
 
+
     except httpx.HTTPStatusError as exc:
-        logger.exception(
-            "Flutterwave verification HTTP error | tx_ref=%s",
+        response_body = (exc.response.text or "").strip()[:1000]
+
+        logger.error(
+            "Flutterwave verification HTTP error | "
+            "tx_ref=%s | status=%s | response=%s",
             requested_tx_ref,
+            exc.response.status_code,
+            response_body,
         )
 
         return {
             "status": "error",
             "tx_ref": requested_tx_ref,
             "http_status": exc.response.status_code,
-            "error": str(exc),
+            "error": response_body or str(exc),
+            "response_body": response_body,
         }
+
 
     except Exception as exc:
         logger.exception(
