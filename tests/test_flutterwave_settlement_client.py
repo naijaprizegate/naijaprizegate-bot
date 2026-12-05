@@ -803,6 +803,84 @@ def test_get_all_transactions_handles_pagination(monkeypatch):
     asyncio.run(scenario())
 
 
+
+def test_get_all_transactions_continues_without_pagination_metadata(monkeypatch):
+    fake = FakeAsyncClient([
+        FakeResponse({
+            "status": "success",
+            "data": [{"id": 101, "tx_ref": "NPG-001"}],
+        }),
+        FakeResponse({
+            "status": "success",
+            "data": [{"id": 102, "tx_ref": "NPG-002"}],
+        }),
+        FakeResponse({
+            "status": "success",
+            "data": [],
+        }),
+    ])
+
+    monkeypatch.setattr(
+        settlement_module.httpx,
+        "AsyncClient",
+        lambda **kwargs: fake,
+    )
+
+    async def scenario():
+        client = make_client()
+
+        result = await client.get_all_transactions(
+            from_date="2026-11-01",
+            to_date="2026-11-10",
+            status="successful",
+        )
+
+        assert len(result) == 2
+        assert result[0]["id"] == 101
+        assert result[1]["id"] == 102
+
+        assert len(fake.calls) == 3
+        assert fake.calls[0]["params"]["page"] == 1
+        assert fake.calls[1]["params"]["page"] == 2
+        assert fake.calls[2]["params"]["page"] == 3
+
+    asyncio.run(scenario())
+
+
+def test_get_all_transactions_rejects_invalid_total_pages(monkeypatch):
+    fake = FakeAsyncClient([
+        FakeResponse({
+            "status": "success",
+            "data": [{"id": 101, "tx_ref": "NPG-001"}],
+            "meta": {
+                "page_info": {"total_pages": "invalid"}
+            },
+        }),
+    ])
+
+    monkeypatch.setattr(
+        settlement_module.httpx,
+        "AsyncClient",
+        lambda **kwargs: fake,
+    )
+
+    async def scenario():
+        client = make_client()
+
+        with pytest.raises(
+            FlutterwaveSettlementError,
+            match="Invalid transaction pagination metadata",
+        ):
+            await client.get_all_transactions(
+                from_date="2026-11-01",
+                to_date="2026-11-10",
+            )
+
+        assert len(fake.calls) == 1
+
+    asyncio.run(scenario())
+
+
 def test_empty_transaction_list(monkeypatch):
     fake = FakeAsyncClient([
         FakeResponse({

@@ -14,6 +14,7 @@ from logger import logger
 
 from . import sweeper, notifier, cleanup, battle_notifier
 from .flutterwave_reconciliation import flutterwave_reconciliation_loop
+from .trivia_payment_recovery import trivia_payment_recovery_loop
 from bot_instance import bot
 
 
@@ -34,8 +35,11 @@ async def start_all_tasks(loop: asyncio.AbstractEventLoop = None) -> list[asynci
             flutterwave_reconciliation_loop(),
             name="FlutterwaveReconciliationLoop",
         ),
+        loop.create_task(
+            trivia_payment_recovery_loop(),
+            name="TriviaPaymentRecoveryLoop",
+        ),
     ]
 
     logger.info("🚀 All periodic background tasks are now running")
     return tasks
-

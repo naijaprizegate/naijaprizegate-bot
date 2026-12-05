@@ -9,6 +9,7 @@ import uuid
 import logging
 import time
 from typing import Any, Optional
+from decimal import Decimal, InvalidOperation
 
 import httpx
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -343,7 +344,7 @@ async def create_checkout(
     if product_type == "WAEC" and amount not in WAEC_ALLOWED_PACKAGES:
         logger.warning("🚫 Invalid WAEC amount=%s user_id=%s", amount, user_id)
         return None
-    
+
     if product_type == "MOCKJAMB" and amount not in MOCKJAMB_ALLOWED_PACKAGES:
         logger.warning("🚫 Invalid MOCKJAMB amount=%s user_id=%s", amount, user_id)
         return None
@@ -351,7 +352,7 @@ async def create_checkout(
     if product_type == "MOCKWAEC" and amount not in MOCKWAEC_ALLOWED_PACKAGES:
         logger.warning("🚫 Invalid MOCKWAEC amount=%s user_id=%s", amount, user_id)
         return None
-    
+
     if product_type == "JAMBMOCKSUBJECT" and amount not in JAMBMOCKSUBJECT_ALLOWED_PACKAGES:
         logger.warning("🚫 Invalid JAMBMOCKSUBJECT amount=%s user_id=%s", amount, user_id)
         return None
@@ -359,7 +360,7 @@ async def create_checkout(
     if product_type == "WAECMOCKSUBJECT" and amount not in WAECMOCKSUBJECT_ALLOWED_PACKAGES:
         logger.warning("🚫 Invalid WAECMOCKSUBJECT amount=%s user_id=%s", amount, user_id)
         return None
-    
+
     if product_type not in {
         "TRIVIA",
         "JAMB",
@@ -418,10 +419,10 @@ async def create_flutterwave_checkout_link(
             "logo": "",
         },
         "meta": {
+            **(meta or {}),
             "tg_id": str(tg_id),
             "username": username or "",
             "product_type": product_type,
-            **(meta or {}),
         },
     }
 
@@ -477,49 +478,164 @@ async def create_flutterwave_checkout_link(
 
 async def verify_payment(tx_ref: str) -> dict[str, Any]:
     """
-    Returns flat dict:
-    {
-        status, amount, tx_ref, flw_tx_id, meta
-    }
-    No DB crediting here.
-    """
-    if not FLW_SECRET_KEY:
-        return {"status": "error", "error": "missing FLW_SECRET_KEY"}
+    Verify a Flutterwave transaction directly by its
+    merchant transaction reference.
 
-    headers = {"Authorization": f"Bearer {FLW_SECRET_KEY}"}
-    timeout = httpx.Timeout(connect=10.0, read=20.0, write=20.0, pool=20.0)
+    This function verifies payment details only.
+    It does not credit users or update payment records.
+
+    Returns:
+        status
+        amount (Decimal)
+        tx_ref (actual reference returned by Flutterwave)
+        flw_tx_id
+        currency
+        meta
+    """
+
+    requested_tx_ref = str(tx_ref or "").strip()
+
+    if not requested_tx_ref:
+        return {
+            "status": "invalid",
+            "tx_ref": "",
+            "error": "Missing transaction reference",
+        }
+
+    if not FLW_SECRET_KEY:
+        return {
+            "status": "error",
+            "tx_ref": requested_tx_ref,
+            "error": "missing FLW_SECRET_KEY",
+        }
+
+    headers = {
+        "Authorization": f"Bearer {FLW_SECRET_KEY}",
+    }
+
+    timeout = httpx.Timeout(
+        connect=10.0,
+        read=20.0,
+        write=20.0,
+        pool=20.0,
+    )
 
     try:
-        lookup_url = f"{FLW_BASE_URL}/transactions?tx_ref={tx_ref}"
+        verify_url = (
+            f"{FLW_BASE_URL}/transactions/verify_by_reference"
+        )
+
         async with httpx.AsyncClient(timeout=timeout) as client:
-            lookup_resp = await client.get(lookup_url, headers=headers)
-            lookup_resp.raise_for_status()
-            lookup_data = lookup_resp.json()
+            response = await client.get(
+                verify_url,
+                params={"tx_ref": requested_tx_ref},
+                headers=headers,
+            )
 
-        data_list = lookup_data.get("data") or []
-        if not data_list:
-            return {"status": "not_found", "tx_ref": tx_ref}
+            response.raise_for_status()
+            fw_response = response.json()
 
-        tx_id = data_list[0].get("id")
-        if not tx_id:
-            return {"status": "invalid", "tx_ref": tx_ref}
+    except httpx.HTTPStatusError as exc:
+        logger.exception(
+            "Flutterwave verification HTTP error | tx_ref=%s",
+            requested_tx_ref,
+        )
 
-        verify_url = f"{FLW_BASE_URL}/transactions/{tx_id}/verify"
-        async with httpx.AsyncClient(timeout=timeout) as client:
-            resp = await client.get(verify_url, headers=headers)
-            resp.raise_for_status()
-            fw_resp = resp.json()
+        return {
+            "status": "error",
+            "tx_ref": requested_tx_ref,
+            "http_status": exc.response.status_code,
+            "error": str(exc),
+        }
 
-    except Exception as e:
-        logger.exception("❌ verify_payment error for %s: %s", tx_ref, e)
-        return {"status": "error", "tx_ref": tx_ref, "error": str(e)}
+    except Exception as exc:
+        logger.exception(
+            "Flutterwave verification failed | tx_ref=%s",
+            requested_tx_ref,
+        )
 
-    tx_data = fw_resp.get("data") or {}
+        return {
+            "status": "error",
+            "tx_ref": requested_tx_ref,
+            "error": str(exc),
+        }
+
+    if str(fw_response.get("status") or "").lower() != "success":
+        return {
+            "status": "error",
+            "tx_ref": requested_tx_ref,
+            "error": fw_response.get("message")
+            or "Flutterwave verification was unsuccessful",
+        }
+
+    tx_data = fw_response.get("data") or {}
+
+    if not isinstance(tx_data, dict) or not tx_data:
+        return {
+            "status": "not_found",
+            "tx_ref": requested_tx_ref,
+        }
+
+    actual_tx_ref = str(
+        tx_data.get("tx_ref") or ""
+    ).strip()
+
+    if actual_tx_ref != requested_tx_ref:
+        logger.error(
+            "Flutterwave reference mismatch | requested=%s | returned=%s",
+            requested_tx_ref,
+            actual_tx_ref,
+        )
+
+        return {
+            "status": "invalid",
+            "tx_ref": actual_tx_ref,
+            "requested_tx_ref": requested_tx_ref,
+            "error": "Flutterwave transaction reference mismatch",
+        }
+
+    transaction_id = tx_data.get("id")
+
+    if transaction_id is None or not str(transaction_id).strip():
+        return {
+            "status": "invalid",
+            "tx_ref": actual_tx_ref,
+            "error": "Missing Flutterwave transaction ID",
+        }
+
+    try:
+        amount = Decimal(str(tx_data.get("amount")))
+
+        if not amount.is_finite() or amount <= 0:
+            raise InvalidOperation("Invalid transaction amount")
+
+    except (InvalidOperation, TypeError, ValueError):
+        return {
+            "status": "invalid",
+            "tx_ref": actual_tx_ref,
+            "flw_tx_id": transaction_id,
+            "error": "Invalid Flutterwave transaction amount",
+        }
+
+    currency = str(
+        tx_data.get("currency") or ""
+    ).strip().upper()
+
+    if not currency:
+        return {
+            "status": "invalid",
+            "tx_ref": actual_tx_ref,
+            "flw_tx_id": transaction_id,
+            "amount": amount,
+            "error": "Missing Flutterwave transaction currency",
+        }
+
     return {
         "status": normalize_flw_status(tx_data.get("status")),
-        "amount": int(tx_data.get("amount") or 0),
-        "tx_ref": tx_ref,
-        "flw_tx_id": tx_data.get("id"),
+        "amount": amount,
+        "tx_ref": actual_tx_ref,
+        "flw_tx_id": transaction_id,
+        "currency": currency,
         "meta": tx_data.get("meta") or {},
     }
 

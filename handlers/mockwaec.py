@@ -2386,6 +2386,8 @@ async def mockwaec_room_pay_friend_handler(update: Update, context: ContextTypes
             invitee_count=0,
             required_player_count=0,
             room_code=room_code,
+            provider="FLUTTERWAVE",
+            currency="NGN",
         )
         await session.commit()
 
@@ -2840,6 +2842,8 @@ async def mockwaec_invitee_count_handler(update: Update, context: ContextTypes.D
             exam_mode="friends",
             invitee_count=invitee_count,
             required_player_count=invitee_count + 1,
+            provider="FLUTTERWAVE",
+            currency="NGN",
         )
         await session.commit()
 
@@ -3411,6 +3415,8 @@ async def mockwaec_pay_solo_handler(update: Update, context: ContextTypes.DEFAUL
             course_code="custom",
             subject_codes_json=subject_codes_json,
             exam_mode="solo",
+            provider="FLUTTERWAVE",
+            currency="NGN",
         )
         await session.commit()
 

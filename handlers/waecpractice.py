@@ -1271,7 +1271,7 @@ async def waec_subject_handler(update: Update, context: ContextTypes.DEFAULT_TYP
 
 # --------------------------------
 # waec SUBJECT MOCK SCREEN
-# -------------------------------- 
+# --------------------------------
 async def open_waec_subject_mock_screen(
     update: Update,
     context: ContextTypes.DEFAULT_TYPE,
@@ -1379,6 +1379,8 @@ async def waec_mock_buy_session_handler(update: Update, context: ContextTypes.DE
                 mock_sessions_added=session_count,
                 subject_code=subject_code,
                 topic_id=None,
+                provider="FLUTTERWAVE",
+                currency="NGN",
             )
 
     checkout_url = await create_checkout(
@@ -1730,6 +1732,8 @@ async def waec_buy_pack_handler(update: Update, context: ContextTypes.DEFAULT_TY
             question_credits_added=credits,
             subject_code=subject_code,
             topic_id=topic_id,
+            provider="FLUTTERWAVE",
+            currency="NGN",
         )
         await session.commit()
 
@@ -2265,7 +2269,7 @@ async def send_current_waec_question(update: Update, context: ContextTypes.DEFAU
     )
 
     question_order = current_index + 1
-    
+
     rows = []
     answer_row = []
 
@@ -2293,7 +2297,7 @@ async def send_current_waec_question(update: Update, context: ContextTypes.DEFAU
 
 # ----------------------------------------
 # waec Serve First Handler
-# ----------------------------------------  
+# ----------------------------------------
 async def waec_serve_first_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
     query = update.callback_query
 
@@ -2308,8 +2312,8 @@ async def waec_serve_first_handler(update: Update, context: ContextTypes.DEFAULT
 
     context.user_data[
         "wp_first_question_started"
-    ] = True    
-    
+    ] = True
+
     await send_current_waec_question(update, context)
 
 
@@ -2627,7 +2631,7 @@ async def waec_answer_details_handler(
         False,
     ):
         return
-    
+
     try:
         _, question_order_str = query.data.split(
             "::",
@@ -2656,7 +2660,7 @@ async def waec_answer_details_handler(
             "⚠️ These answer details are no longer active\\. "
             "Please use the latest question controls\\.",
             parse_mode="MarkdownV2",
-        )    
+        )
 
     # Use the most recently answered question.
     question = (
@@ -2861,7 +2865,7 @@ async def wp_review_details_handler(
             "⚠️ No review question found\\.",
             parse_mode="MarkdownV2",
         )
-    
+
     context.user_data[
         "wp_review_details_opened"
     ] = True
@@ -2894,7 +2898,7 @@ async def wp_review_details_handler(
         steps,
         list,
     ):
-        steps = []   
+        steps = []
 
     why_other_options_are_wrong = (
         explanation.get(
@@ -2966,7 +2970,7 @@ async def wp_review_details_handler(
                 f"{i}\\. "
                 f"{md_escape(str(step))}"
             )
-    
+
     if why_other_options_are_wrong:
         lines.append(
             ""
@@ -3338,7 +3342,7 @@ async def waec_next_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
         )
     except Exception:
         pass
-    
+
     context.user_data[
         "wp_details_opened"
     ] = False

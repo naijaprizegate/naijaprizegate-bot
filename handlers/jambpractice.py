@@ -1240,7 +1240,7 @@ async def jamb_subject_handler(update: Update, context: ContextTypes.DEFAULT_TYP
 
 # --------------------------------
 # JAMB SUBJECT MOCK SCREEN
-# -------------------------------- 
+# --------------------------------
 async def open_jamb_subject_mock_screen(
     update: Update,
     context: ContextTypes.DEFAULT_TYPE,
@@ -1348,6 +1348,8 @@ async def jamb_mock_buy_session_handler(update: Update, context: ContextTypes.DE
                 mock_sessions_added=session_count,
                 subject_code=subject_code,
                 topic_id=None,
+                provider="FLUTTERWAVE",
+                currency="NGN",
             )
 
     checkout_url = await create_checkout(
@@ -1700,6 +1702,8 @@ async def jamb_buy_pack_handler(update: Update, context: ContextTypes.DEFAULT_TY
             question_credits_added=credits,
             subject_code=subject_code,
             topic_id=topic_id,
+            provider="FLUTTERWAVE",
+            currency="NGN",
         )
         await session.commit()
 
@@ -1990,10 +1994,10 @@ async def send_current_jamb_question(update: Update, context: ContextTypes.DEFAU
                 outro = (
                     "📚 More practice is needed\\.\n\n"
                     "Review your wrong answers carefully and try again\\. Improvement comes with practice\\."
-                )        
+                )
 
             return await update.effective_message.reply_text(
-            
+
                 f"⏰ *Mock time is up\\.*\n\n"
                 f"📚 Total Questions: *{safe_total}*\n"
                 f"✅ Correct: *{safe_correct_count}*\n"
@@ -2264,7 +2268,7 @@ async def send_current_jamb_question(update: Update, context: ContextTypes.DEFAU
 
 # ----------------------------------------
 # JAMB Serve First Handler
-# ----------------------------------------  
+# ----------------------------------------
 async def jamb_serve_first_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
     query = update.callback_query
     if query:
@@ -2272,7 +2276,7 @@ async def jamb_serve_first_handler(update: Update, context: ContextTypes.DEFAULT
 
     if context.user_data.get("jp_first_question_started", False):
         return
-    
+
     context.user_data["jp_first_question_started"] = True
 
     await send_current_jamb_question(update, context)
@@ -2540,7 +2544,7 @@ async def jamb_answer_details_handler(
             "⚠️ Invalid answer details request\\.",
             parse_mode="MarkdownV2",
         )
-    
+
     expected_question_order = int(
         context.user_data.get(
             "jp_last_answered_question_order",
@@ -2708,7 +2712,7 @@ async def jamb_answer_details_handler(
         )
 
     question_order = expected_question_order
-    
+
     details_text = "\n".join(lines)
 
     await send_long_markdown_message(
@@ -3052,7 +3056,7 @@ async def jp_review_details_handler(
             "⚠️ No review question found\\.",
             parse_mode="MarkdownV2",
         )
-    
+
     context.user_data[
         "jp_review_details_opened"
     ] = True

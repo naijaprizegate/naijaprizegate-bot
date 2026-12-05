@@ -319,6 +319,90 @@ class Payment(Base):
         foreign_keys=[user_id],
     )
 
+# ================================================================
+# FLUTTERWAVE PAYMENT RECOVERY
+# ================================================================
+class PaymentRecoveryJob(Base):
+    __tablename__ = "payment_recovery_jobs"
+
+    id = Column(
+        UUID(as_uuid=True),
+        primary_key=True,
+        server_default=text("gen_random_uuid()"),
+    )
+
+    local_payment_source = Column(Text, nullable=False)
+    payment_reference = Column(Text, nullable=False)
+    provider = Column(Text, nullable=False)
+
+    recovery_status = Column(
+        Text,
+        nullable=False,
+        server_default=text("'pending'"),
+    )
+
+    attempt_count = Column(
+        Integer,
+        nullable=False,
+        server_default=text("0"),
+    )
+
+    next_attempt_at = Column(
+        DateTime(timezone=True),
+        nullable=False,
+        server_default=func.now(),
+    )
+
+    last_attempt_at = Column(DateTime(timezone=True), nullable=True)
+    lease_expires_at = Column(DateTime(timezone=True), nullable=True)
+
+    provider_transaction_id = Column(Text, nullable=True)
+    verified_amount = Column(Numeric(18, 2), nullable=True)
+    verified_currency = Column(Text, nullable=True)
+
+    last_error = Column(Text, nullable=True)
+    recovered_at = Column(DateTime(timezone=True), nullable=True)
+
+    created_at = Column(
+        DateTime(timezone=True),
+        nullable=False,
+        server_default=func.now(),
+    )
+
+    updated_at = Column(
+        DateTime(timezone=True),
+        nullable=False,
+        server_default=func.now(),
+        onupdate=func.now(),
+    )
+
+    __table_args__ = (
+        Index(
+            "idx_payment_recovery_jobs_due",
+            "next_attempt_at",
+            "created_at",
+            postgresql_where=text(
+                "recovery_status IN ('pending', 'retry')"
+            ),
+        ),
+        Index(
+            "idx_payment_recovery_jobs_expired_lease",
+            "lease_expires_at",
+            postgresql_where=text(
+                "recovery_status = 'processing'"
+            ),
+        ),
+        Index(
+            "uq_payment_recovery_provider_transaction",
+            "provider",
+            "provider_transaction_id",
+            unique=True,
+            postgresql_where=text(
+                "provider_transaction_id IS NOT NULL"
+            ),
+        ),
+    )
+
 
 # ================================================================
 # PROOFS

@@ -1433,7 +1433,7 @@ async def university_subject_handler(
 
 # --------------------------------
 # UNIVERSITY course MOCK SCREEN
-# -------------------------------- 
+# --------------------------------
 async def open_university_course_mock_screen(
     update: Update,
     context: ContextTypes.DEFAULT_TYPE,
@@ -1559,6 +1559,8 @@ async def university_mock_buy_session_handler(update: Update, context: ContextTy
                 mock_sessions_added=session_count,
                 subject_code=subject_code,
                 topic_id=None,
+                provider="FLUTTERWAVE",
+                currency="NGN",
             )
 
     checkout_url = await create_checkout(
@@ -2151,6 +2153,8 @@ async def university_buy_pack_handler(update: Update, context: ContextTypes.DEFA
             question_credits_added=credits,
             subject_code=subject_code,
             topic_id=topic_id,
+            provider="FLUTTERWAVE",
+            currency="NGN",
         )
         await session.commit()
 
@@ -2773,7 +2777,7 @@ async def send_current_university_question(update: Update, context: ContextTypes
 
 # ----------------------------------------
 # UNIVERSITY Serve First Handler
-# ----------------------------------------  
+# ----------------------------------------
 async def university_serve_first_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
     query = update.callback_query
     if query:
@@ -3414,7 +3418,7 @@ async def university_paid_count_handler(update: Update, context: ContextTypes.DE
         ),
         None,
     )
-    
+
     topic_title = topic["title"] if topic else topic_id
 
     subject = get_university_subject_by_code(
@@ -3681,7 +3685,7 @@ def register_handlers(application):
     application.add_handler(CallbackQueryHandler(university_back_mode_handler, pattern=r"^ut_back_mode$"))
     application.add_handler(CallbackQueryHandler(university_back_subjects_handler, pattern=r"^ut_back_subjects$"))
     application.add_handler(CallbackQueryHandler(university_back_to_module_topics_handler, pattern=r"^ut_back_module::"))
-    
+
     application.add_handler(CallbackQueryHandler(university_back_modules_handler, pattern=r"^ut_back_modules::"))
     application.add_handler(CallbackQueryHandler(university_start_free_handler, pattern=r"^ut_start_free$"))
     application.add_handler(CallbackQueryHandler(university_use_paid_handler, pattern=r"^ut_use_paid$"))
@@ -3693,6 +3697,6 @@ def register_handlers(application):
     application.add_handler(CallbackQueryHandler(university_answer_handler, pattern=r"^ut_ans::"))
     application.add_handler(CallbackQueryHandler(university_answer_details_handler, pattern=r"^ut_details$"))
     application.add_handler(CallbackQueryHandler(university_next_handler, pattern=r"^ut_next$"))
-    
+
 
 

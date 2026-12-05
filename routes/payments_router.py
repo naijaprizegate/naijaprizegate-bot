@@ -5,7 +5,7 @@ import json
 import os
 import logging
 from typing import Optional
-from decimal import Decimal
+from decimal import Decimal, InvalidOperation
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import HTMLResponse, JSONResponse
@@ -91,7 +91,7 @@ def _success_url(tx_ref: str, product_type: str, subject_code: str | None = None
 
     if product_type == "MOCKWAEC":
         return f"https://t.me/{BOT_USERNAME}?start=payok_mockwaec_{tx_ref}"
-    
+
     return f"https://t.me/{BOT_USERNAME}?start=payok_trivia_{tx_ref}"
 
 
@@ -104,12 +104,12 @@ def _failed_url(tx_ref: str, product_type: str, subject_code: str | None = None)
 
     if product_type == "WAEC":
         return f"https://t.me/{BOT_USERNAME}?start=payfail_waec_{tx_ref}"
-    
+
     if product_type == "WAECMOCKSUBJECT":
         if subject_code:
             return f"https://t.me/{BOT_USERNAME}?start=payfail_waecmocksubject_{subject_code}_{tx_ref}"
         return f"https://t.me/{BOT_USERNAME}?start=payfail_waecmocksubject_{tx_ref}"
-    
+
     if product_type == "JAMBMOCKSUBJECT":
         if subject_code:
             return f"https://t.me/{BOT_USERNAME}?start=payfail_jambmocksubject_{subject_code}_{tx_ref}"
@@ -120,7 +120,7 @@ def _failed_url(tx_ref: str, product_type: str, subject_code: str | None = None)
 
     if product_type == "MOCKWAEC":
         return f"https://t.me/{BOT_USERNAME}?start=payfail_mockwaec_{tx_ref}"
-    
+
     return f"https://t.me/{BOT_USERNAME}?start=payfail_trivia_{tx_ref}"
 
 
@@ -149,7 +149,7 @@ async def _send_payment_success_message(
                 f"{'s' if amount_or_units != 1 else ''} 📚\n\n"
                 "You can now continue your JAMB Practice."
             )
-        
+
         elif product_type == "WAEC":
             text = (
                 "🎉 *Payment Successful!*\n\n"
@@ -157,7 +157,7 @@ async def _send_payment_success_message(
                 f"{'s' if amount_or_units != 1 else ''} 📚\n\n"
                 "You can now continue your WAEC / NECO Practice."
             )
-        
+
         elif product_type == "JAMBMOCKSUBJECT":
             text = (
                 "🎉 *Payment Successful!*\n\n"
@@ -165,27 +165,27 @@ async def _send_payment_success_message(
                 f"{'s' if amount_or_units != 1 else ''} 🎟\n\n"
                 "You can now continue your Mock UTME \\(By Subject\\)."
             )
-        
+
         elif product_type == "WAECMOCKSUBJECT":
             text = (
                 "🎉 *Payment Successful!*\n\n"
                 "Your *Mock WAEC / NECO (By Subject)* session(s) have been added 📝\n\n"
                 "You can now continue to your mock subject screen."
             )
-        
+
         elif product_type == "MOCKJAMB":
             text = (
                 "🎉 *Payment Successful!*\n\n"
                 "Your *Mock JAMB / UTME* access has been activated 📝\n\n"
                 "You can now continue to your mock exam."
             )
-        
+
         elif product_type == "MOCKWAEC":
             text = (
                 "🎉 *Payment Successful!*\n\n"
                 "Your *Mock WAEC / NECO* access has been activated 📝\n\n"
                 "You can now continue to your mock exam."
-            )        
+            )
         else:
             return
 
@@ -331,6 +331,43 @@ async def _process_referral_commission_if_needed(
     )
 
 
+def _verified_amount_to_int(verified: dict) -> int:
+    """
+    Validate a Flutterwave-verified amount before passing it
+    to product finalizers that expect whole-number Naira amounts.
+
+    Decimal amounts are checked before integer conversion.
+    Fractional amounts are rejected instead of truncated.
+    """
+
+    raw_amount = verified.get("amount")
+
+    if raw_amount is None or isinstance(raw_amount, bool):
+        raise ValueError(
+            "Missing or invalid verified payment amount"
+        )
+
+    try:
+        amount = Decimal(str(raw_amount))
+
+    except (InvalidOperation, TypeError, ValueError) as exc:
+        raise ValueError(
+            "Invalid verified payment amount"
+        ) from exc
+
+    if not amount.is_finite() or amount <= 0:
+        raise ValueError(
+            "Verified payment amount must be positive and finite"
+        )
+
+    if amount != amount.to_integral_value():
+        raise ValueError(
+            "Verified payment amount must be a whole Naira amount"
+        )
+
+    return int(amount)
+
+
 async def _finalize_from_verified_data(
     session: AsyncSession,
     *,
@@ -344,12 +381,12 @@ async def _finalize_from_verified_data(
       status, credited_now, display_amount
     """
     meta = verified.get("meta") or {}
-    amount = int(verified.get("amount") or 0)
+    amount = _verified_amount_to_int(verified)
     flw_tx_id = str(verified.get("flw_tx_id") or "")
 
     raw_product_type = meta.get("product_type") or _product_type_from_tx_ref(tx_ref)
-    product_type = str(raw_product_type).upper().strip()    
-    
+    product_type = str(raw_product_type).upper().strip()
+
     if product_type == "JAMB":
         tg_id_raw = meta.get("tg_id")
         if not tg_id_raw:
@@ -468,7 +505,7 @@ async def _finalize_from_verified_data(
             "payment": payment,
             "display_amount": mock_sessions,
         }
-    
+
     if product_type == "JAMBMOCKSUBJECT":
         tg_id_raw = meta.get("tg_id")
         mock_sessions_added_raw = meta.get("mock_sessions_added")
@@ -512,7 +549,7 @@ async def _finalize_from_verified_data(
             "payment": payment,
             "display_amount": mock_sessions,
         }
-    
+
     if product_type == "MOCKJAMB":
         tg_id_raw = meta.get("tg_id")
         if not tg_id_raw:
@@ -1503,7 +1540,7 @@ async def flutterwave_redirect(
                         <script>setTimeout(() => window.location.href="{success_url}", 5000);</script>
                         </body></html>
                     """, status_code=200)
-                
+
                 if product_type == "WAECMOCKSUBJECT":
                     mock_sessions = int(info.get("mock_sessions") or 0)
                     return HTMLResponse(f"""
@@ -1680,7 +1717,7 @@ async def flutterwave_redirect_status(
                         <script>setTimeout(() => window.location.href="{success_url}", 5000);</script>
                         """
                     })
-                
+
                 if product_type == "MOCKJAMB":
                     return JSONResponse({
                         "done": True,
@@ -1717,7 +1754,7 @@ async def flutterwave_redirect_status(
                         <script>setTimeout(() => window.location.href="{success_url}", 5000);</script>
                         """
                     })
-                
+
                 if product_type == "WAEC":
                     credits = int(info.get("credits") or 0)
                     return JSONResponse({

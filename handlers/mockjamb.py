@@ -2832,6 +2832,8 @@ async def mockjamb_room_pay_friend_handler(update: Update, context: ContextTypes
             invitee_count=0,
             required_player_count=0,
             room_code=room_code,
+            provider="FLUTTERWAVE",
+            currency="NGN",
         )
         await session.commit()
 
@@ -2942,6 +2944,8 @@ async def mockjamb_pay_solo_handler(update: Update, context: ContextTypes.DEFAUL
             course_code=course_code,
             subject_codes_json=subject_codes_json,
             exam_mode="solo",
+            provider="FLUTTERWAVE",
+            currency="NGN",
         )
         await session.commit()
 
@@ -3067,6 +3071,8 @@ async def mockjamb_pay_friends_handler(update: Update, context: ContextTypes.DEF
             exam_mode="friends",
             invitee_count=invitee_count,
             required_player_count=required_player_count,
+            provider="FLUTTERWAVE",
+            currency="NGN",
         )
         await session.commit()
 
