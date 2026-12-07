@@ -49,7 +49,7 @@ async def trivia_payment_recovery_loop():
 
                 logger.info(
                     "Payment recovery discovery completed: %s",
-                    discovered,
+                    str(discovered),
                 )
 
                 last_discovery = loop.time()
