@@ -209,6 +209,7 @@ def configure_handler(monkeypatch, product, saved_room_code=""):
     update = SimpleNamespace(
         callback_query=None,
         effective_user=SimpleNamespace(
+            id=12345,
             first_name="Test",
             last_name="Host",
             username="testhost",

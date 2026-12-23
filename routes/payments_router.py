@@ -2,6 +2,7 @@
 # routes/payments_router.py
 # =================================================
 import json
+import html
 import os
 import logging
 from typing import Optional
@@ -28,6 +29,7 @@ from services.jamb_payments import finalize_jamb_payment, get_jamb_payment
 from services.mockjamb_payments import finalize_mockjamb_payment, get_mockjamb_payment
 from services.mockwaec_payments import finalize_mockwaec_payment, get_mockwaec_payment
 from services.waec_payment_finalizer import finalize_waec_payment, get_waec_payment
+from services.university_payments import get_university_payment, finalize_university_payment
 from services.finance.enums import WithdrawalStatus
 from services.finance.flutterwave_payout import get_withdrawal_payout_status
 from services.finance.commission_service import (
@@ -43,85 +45,169 @@ router = APIRouter()
 
 BOT_USERNAME = os.getenv("BOT_USERNAME", "NaijaPrizeGateBot")
 BOT_TOKEN = os.getenv("BOT_TOKEN")
+EXAMPILOT_BOT_TOKEN = os.getenv("EXAMPILOT_BOT_TOKEN")
 
 
 def _product_type_from_tx_ref(tx_ref: str) -> str:
     tx_ref = (tx_ref or "").upper().strip()
 
-    if tx_ref.startswith("WAECMOCKSUBJECT-"):
-        return "WAECMOCKSUBJECT"
-    if tx_ref.startswith("JAMBMOCKSUBJECT-"):
-        return "JAMBMOCKSUBJECT"
-    if tx_ref.startswith("JAMB-"):
-        return "JAMB"
-    if tx_ref.startswith("WAEC-"):
-        return "WAEC"
-    if tx_ref.startswith("MOCKJAMB-"):
-        return "MOCKJAMB"
-    if tx_ref.startswith("MOCKWAEC-"):
-        return "MOCKWAEC"
-    if tx_ref.startswith("TRIVIA-"):
-        return "TRIVIA"
+    prefixes = (
+        ("UNIVERSITYMOCKCOURSE-", "UNIVERSITYMOCKCOURSE"),
+        ("WAECMOCKSUBJECT-", "WAECMOCKSUBJECT"),
+        ("JAMBMOCKSUBJECT-", "JAMBMOCKSUBJECT"),
+        ("UNIVERSITY-", "UNIVERSITY"),
+        ("JAMB-", "JAMB"),
+        ("WAEC-", "WAEC"),
+        ("MOCKJAMBROOMFRIEND-", "MOCKJAMB"),
+        ("MOCKJAMBROOM-", "MOCKJAMB"),
+        ("MOCKWAECROOMFRIEND-", "MOCKWAEC"),
+        ("MOCKWAECFRIENDS-", "MOCKWAEC"),
+        ("MOCKJAMB-", "MOCKJAMB"),
+        ("MOCKWAEC-", "MOCKWAEC"),
+        ("TRIVIA-", "TRIVIA"),
+    )
 
-    return "TRIVIA"
+    for prefix, product_type in prefixes:
+        if tx_ref.startswith(prefix):
+            return product_type
+
+    return "UNKNOWN"
 
 
-def _success_url(tx_ref: str, product_type: str, subject_code: str | None = None) -> str:
+def _exam_pilot_url() -> str | None:
+    username = os.getenv("EXAMPILOT_BOT_USERNAME", "").strip().lstrip("@")
+    return f"https://t.me/{username}" if username else None
+
+
+def _exam_pilot_start_url(start_payload: str) -> str | None:
+    base_url = _exam_pilot_url()
+    if not base_url:
+        return None
+    return f"{base_url}?start={start_payload}"
+
+
+def _success_url(
+    tx_ref: str,
+    product_type: str,
+    subject_code: str | None = None,
+) -> str | None:
     product_type = (product_type or "").upper().strip()
-    subject_code = (subject_code or "").strip().lower()
 
-    if product_type == "JAMB":
-        return f"https://t.me/{BOT_USERNAME}?start=payok_jamb_{tx_ref}"
+    if product_type == "TRIVIA":
+        return f"https://t.me/{BOT_USERNAME}?start=payok_trivia_{tx_ref}"
 
-    if product_type == "WAEC":
-        return f"https://t.me/{BOT_USERNAME}?start=payok_waec_{tx_ref}"
+    payloads = {
+        "JAMB": "payok_jamb",
+        "WAEC": "payok_waec",
+        "JAMBMOCKSUBJECT": "payok_jambmocksubject",
+        "WAECMOCKSUBJECT": "payok_waecmocksubject",
+        "MOCKJAMB": "payok_mockjamb",
+        "MOCKWAEC": "payok_mockwaec",
+        "UNIVERSITY": "payok_university",
+        "UNIVERSITYMOCKCOURSE": "payok_universitymockcourse",
+    }
 
-    if product_type == "WAECMOCKSUBJECT":
-        if subject_code:
-            return f"https://t.me/{BOT_USERNAME}?start=payok_waecmocksubject_{subject_code}_{tx_ref}"
-        return f"https://t.me/{BOT_USERNAME}?start=payok_waecmocksubject_{tx_ref}"
+    prefix = payloads.get(product_type)
+    if not prefix:
+        return None
 
-    if product_type == "JAMBMOCKSUBJECT":
-        if subject_code:
-            return f"https://t.me/{BOT_USERNAME}?start=payok_jambmocksubject_{subject_code}_{tx_ref}"
-        return f"https://t.me/{BOT_USERNAME}?start=payok_jambmocksubject_{tx_ref}"
+    if product_type in {"JAMBMOCKSUBJECT", "WAECMOCKSUBJECT"} and subject_code:
+        subject_code = subject_code.strip().lower()
+        return _exam_pilot_start_url(f"{prefix}_{subject_code}_{tx_ref}")
 
-    if product_type == "MOCKJAMB":
-        return f"https://t.me/{BOT_USERNAME}?start=payok_mockjamb_{tx_ref}"
-
-    if product_type == "MOCKWAEC":
-        return f"https://t.me/{BOT_USERNAME}?start=payok_mockwaec_{tx_ref}"
-
-    return f"https://t.me/{BOT_USERNAME}?start=payok_trivia_{tx_ref}"
+    return _exam_pilot_start_url(f"{prefix}_{tx_ref}")
 
 
-def _failed_url(tx_ref: str, product_type: str, subject_code: str | None = None) -> str:
+def _failed_url(
+    tx_ref: str,
+    product_type: str,
+    subject_code: str | None = None,
+) -> str | None:
     product_type = (product_type or "").upper().strip()
-    subject_code = (subject_code or "").strip().lower()
 
-    if product_type == "JAMB":
-        return f"https://t.me/{BOT_USERNAME}?start=payfail_jamb_{tx_ref}"
+    if product_type == "TRIVIA":
+        return f"https://t.me/{BOT_USERNAME}?start=payfail_trivia_{tx_ref}"
 
-    if product_type == "WAEC":
-        return f"https://t.me/{BOT_USERNAME}?start=payfail_waec_{tx_ref}"
+    payloads = {
+        "JAMB": "payfail_jamb",
+        "WAEC": "payfail_waec",
+        "JAMBMOCKSUBJECT": "payfail_jambmocksubject",
+        "WAECMOCKSUBJECT": "payfail_waecmocksubject",
+        "MOCKJAMB": "payfail_mockjamb",
+        "MOCKWAEC": "payfail_mockwaec",
+        "UNIVERSITY": "payfail_university",
+        "UNIVERSITYMOCKCOURSE": "payfail_universitymockcourse",
+    }
 
-    if product_type == "WAECMOCKSUBJECT":
-        if subject_code:
-            return f"https://t.me/{BOT_USERNAME}?start=payfail_waecmocksubject_{subject_code}_{tx_ref}"
-        return f"https://t.me/{BOT_USERNAME}?start=payfail_waecmocksubject_{tx_ref}"
+    prefix = payloads.get(product_type)
+    if not prefix:
+        return None
 
-    if product_type == "JAMBMOCKSUBJECT":
-        if subject_code:
-            return f"https://t.me/{BOT_USERNAME}?start=payfail_jambmocksubject_{subject_code}_{tx_ref}"
-        return f"https://t.me/{BOT_USERNAME}?start=payfail_jambmocksubject_{tx_ref}"
+    if product_type in {"JAMBMOCKSUBJECT", "WAECMOCKSUBJECT"} and subject_code:
+        subject_code = subject_code.strip().lower()
+        return _exam_pilot_start_url(f"{prefix}_{subject_code}_{tx_ref}")
 
-    if product_type == "MOCKJAMB":
-        return f"https://t.me/{BOT_USERNAME}?start=payfail_mockjamb_{tx_ref}"
+    return _exam_pilot_start_url(f"{prefix}_{tx_ref}")
 
-    if product_type == "MOCKWAEC":
-        return f"https://t.me/{BOT_USERNAME}?start=payfail_mockwaec_{tx_ref}"
 
-    return f"https://t.me/{BOT_USERNAME}?start=payfail_trivia_{tx_ref}"
+def _telegram_return_html(
+    url: str | None,
+    destination: str,
+    outcome: str = "success",
+) -> str:
+    destination_text = html.escape(destination)
+
+    if not url:
+        messages = {
+            "success": (
+                f"Payment successful. The {destination_text} Telegram bot "
+                "is not configured yet. Please contact support for access."
+            ),
+            "failed": (
+                f"Payment was not successful. The {destination_text} Telegram "
+                "bot is not configured yet. If money was deducted, contact "
+                "support before trying again."
+            ),
+            "verified_pending": (
+                "Your payment was confirmed, but your access could not be "
+                "activated automatically. Please contact support with your "
+                "transaction reference. Do not pay again."
+            ),
+            "unknown": (
+                "We could not confirm your payment status because of a "
+                "processing error. Please contact support or check your "
+                "payment status before trying again. Do not make another "
+                "payment until the status is confirmed."
+            ),
+        }
+        return f"<p>{messages.get(outcome, messages['unknown'])}</p>"
+
+    safe_js_url = (
+        json.dumps(url)
+        .replace("<", "\\u003c")
+        .replace(">", "\\u003e")
+        .replace("&", "\\u0026")
+    )
+
+    return (
+        f"<p>This tab will return to {destination_text} in 5 seconds...</p>"
+        f"<script>setTimeout(() => window.location.href={safe_js_url}, 5000);</script>"
+    )
+
+
+def _telegram_return_link(url: str | None, destination: str) -> str:
+    if not url:
+        return ""
+    safe_url = html.escape(url, quote=True)
+    safe_destination = html.escape(destination)
+    return f'<p><a href="{safe_url}">Return to {safe_destination}</a></p>'
+
+
+def _telegram_bot_home_url(product_type: str) -> str | None:
+    if product_type == "TRIVIA":
+        username = str(BOT_USERNAME or "").strip().lstrip("@")
+        return f"https://t.me/{username}" if username else None
+    return _exam_pilot_url()
 
 
 async def _send_payment_success_message(
@@ -129,12 +215,19 @@ async def _send_payment_success_message(
     product_type: str,
     amount_or_units: int,
 ) -> None:
-    if not BOT_TOKEN:
-        logger.warning("BOT_TOKEN missing; cannot send Telegram message")
+    bot_token = BOT_TOKEN if product_type == "TRIVIA" else EXAMPILOT_BOT_TOKEN
+    bot_name = "NaijaPrizeGate" if product_type == "TRIVIA" else "ScholarGate"
+
+    if not bot_token:
+        logger.warning(
+            "%s bot token missing; skipping %s payment notification",
+            bot_name,
+            product_type,
+        )
         return
 
     try:
-        bot = Bot(token=BOT_TOKEN)
+        bot = Bot(token=bot_token)
 
         if product_type == "TRIVIA":
             text = (
@@ -186,6 +279,22 @@ async def _send_payment_success_message(
                 "Your *Mock WAEC / NECO* access has been activated 📝\n\n"
                 "You can now continue to your mock exam."
             )
+        elif product_type == "UNIVERSITY":
+            text = (
+                "🎉 *Payment Successful!*\n\n"
+                f"You received *{amount_or_units}* University question credit"
+                f"{'s' if amount_or_units != 1 else ''} 📚\n\n"
+                "You can now continue your University Practice."
+            )
+
+        elif product_type == "UNIVERSITYMOCKCOURSE":
+            text = (
+                "🎉 *Payment Successful!*\n\n"
+                f"You received *{amount_or_units}* University mock session"
+                f"{'s' if amount_or_units != 1 else ''} 🎫\n\n"
+                "You can now continue to your University mock exam."
+            )
+
         else:
             return
 
@@ -368,6 +477,33 @@ def _verified_amount_to_int(verified: dict) -> int:
     return int(amount)
 
 
+def _validated_payment_owner_and_amount(
+    payment: dict | None,
+    *,
+    product_type: str,
+) -> tuple[int, int]:
+    """Use the original payment record as authority for owner and amount."""
+    if not isinstance(payment, dict):
+        raise ValueError(f"{product_type} payment record not found")
+
+    raw_user_id = payment.get("user_id")
+    if raw_user_id is None or isinstance(raw_user_id, bool):
+        raise ValueError(f"{product_type} payment has no valid owner")
+
+    try:
+        user_id = int(raw_user_id)
+    except (TypeError, ValueError, OverflowError) as exc:
+        raise ValueError(f"{product_type} payment has an invalid owner") from exc
+
+    if user_id <= 0:
+        raise ValueError(f"{product_type} payment has an invalid owner")
+
+    stored_amount = _verified_amount_to_int(
+        {"amount": payment.get("amount_paid")}
+    )
+    return user_id, stored_amount
+
+
 async def _finalize_from_verified_data(
     session: AsyncSession,
     *,
@@ -384,258 +520,363 @@ async def _finalize_from_verified_data(
     amount = _verified_amount_to_int(verified)
     flw_tx_id = str(verified.get("flw_tx_id") or "")
 
-    raw_product_type = meta.get("product_type") or _product_type_from_tx_ref(tx_ref)
-    product_type = str(raw_product_type).upper().strip()
+    product_type = _product_type_from_tx_ref(tx_ref)
+    metadata_product_type = str(meta.get("product_type") or "").upper().strip()
+
+    if product_type == "UNKNOWN":
+        return "UNKNOWN", {
+            "status": "error",
+            "reason": "unknown_product_type",
+            "credited_now": False,
+        }
+
+    if metadata_product_type and metadata_product_type != product_type:
+        return product_type, {
+            "status": "error",
+            "reason": "product_type_mismatch",
+            "credited_now": False,
+        }
 
     if product_type == "JAMB":
-        tg_id_raw = meta.get("tg_id")
-        if not tg_id_raw:
-            payment = await get_jamb_payment(session, tx_ref)
-            tg_id_raw = payment.get("user_id") if payment else None
-
-        if not tg_id_raw:
-            return "JAMB", {
-                "status": "error",
-                "reason": "missing_tg_id",
-                "credited_now": False,
-            }
+        payment_record = await get_jamb_payment(session, tx_ref)
+        user_id, stored_amount = _validated_payment_owner_and_amount(
+            payment_record, product_type="JAMB"
+        )
+        if stored_amount != amount:
+            raise ValueError("JAMB verified amount does not match original payment")
 
         did_credit, payment, credits, mock_sessions = await finalize_jamb_payment(
             session,
             payment_reference=tx_ref,
-            user_id=int(tg_id_raw),
+            user_id=user_id,
             amount_paid=amount,
             question_credits_added=None,
             mock_sessions_added=None,
         )
 
         if payment:
-            await _process_referral_commission_if_needed(
-                session,
-                payment,
-            )
+            await _process_referral_commission_if_needed(session, payment)
 
         return "JAMB", {
             "status": "successful" if payment else "error",
             "credited_now": did_credit,
             "credits": credits,
-            "tg_id": int(tg_id_raw),
+            "tg_id": user_id,
             "payment": payment,
             "display_amount": credits,
         }
 
     if product_type == "WAEC":
-        tg_id_raw = meta.get("tg_id")
-        if not tg_id_raw:
-            payment = await get_waec_payment(session, tx_ref)
-            tg_id_raw = payment.get("user_id") if payment else None
-
-        if not tg_id_raw:
-            return "WAEC", {
-                "status": "error",
-                "reason": "missing_tg_id",
-                "credited_now": False,
-            }
+        payment_record = await get_waec_payment(session, tx_ref)
+        user_id, stored_amount = _validated_payment_owner_and_amount(
+            payment_record, product_type="WAEC"
+        )
+        if stored_amount != amount:
+            raise ValueError("WAEC verified amount does not match original payment")
 
         did_credit, payment, credits, mock_sessions = await finalize_waec_payment(
             session,
             payment_reference=tx_ref,
-            user_id=int(tg_id_raw),
+            user_id=user_id,
             amount_paid=amount,
             question_credits_added=None,
             mock_sessions_added=None,
         )
 
         if payment:
-            await _process_referral_commission_if_needed(
-                session,
-                payment,
-            )
+            await _process_referral_commission_if_needed(session, payment)
 
         return "WAEC", {
             "status": "successful" if payment else "error",
             "credited_now": did_credit,
             "credits": credits,
             "mock_sessions": mock_sessions,
-            "tg_id": int(tg_id_raw),
+            "tg_id": user_id,
             "payment": payment,
             "display_amount": credits,
         }
 
     if product_type == "WAECMOCKSUBJECT":
-        tg_id_raw = meta.get("tg_id")
-        mock_sessions_added_raw = meta.get("mock_sessions_added")
+        payment_record = await get_waec_payment(session, tx_ref)
+        user_id, stored_amount = _validated_payment_owner_and_amount(
+            payment_record, product_type="WAECMOCKSUBJECT"
+        )
+        if stored_amount != amount:
+            raise ValueError("WAEC subject-mock amount does not match original payment")
 
-        if not tg_id_raw:
-            payment = await get_waec_payment(session, tx_ref)
-            tg_id_raw = payment.get("user_id") if payment else None
-            mock_sessions_added_raw = (
-                mock_sessions_added_raw
-                or (payment.get("mock_sessions_added") if payment else None)
-            )
-
-        if not tg_id_raw:
-            return "WAECMOCKSUBJECT", {
-                "status": "error",
-                "reason": "missing_tg_id",
-                "credited_now": False,
-            }
+        raw_sessions = payment_record.get("mock_sessions_added")
+        if raw_sessions is None or isinstance(raw_sessions, bool):
+            raise ValueError("WAEC subject-mock payment has no valid session count")
+        try:
+            sessions = Decimal(str(raw_sessions))
+        except (InvalidOperation, TypeError, ValueError) as exc:
+            raise ValueError("WAEC subject-mock session count is invalid") from exc
+        if not sessions.is_finite() or sessions <= 0 or sessions != sessions.to_integral_value():
+            raise ValueError("WAEC subject-mock session count is invalid")
 
         did_credit, payment, credits, mock_sessions = await finalize_waec_payment(
             session,
             payment_reference=tx_ref,
-            user_id=int(tg_id_raw),
+            user_id=user_id,
             amount_paid=amount,
             question_credits_added=0,
-            mock_sessions_added=int(mock_sessions_added_raw or 0),
+            mock_sessions_added=int(sessions),
         )
 
         if payment:
-            await _process_referral_commission_if_needed(
-                session,
-                payment,
-            )
+            await _process_referral_commission_if_needed(session, payment)
 
         return "WAECMOCKSUBJECT", {
             "status": "successful" if payment else "error",
             "credited_now": did_credit,
             "credits": credits,
             "mock_sessions": mock_sessions,
-            "tg_id": int(tg_id_raw),
+            "tg_id": user_id,
             "payment": payment,
             "display_amount": mock_sessions,
         }
 
     if product_type == "JAMBMOCKSUBJECT":
-        tg_id_raw = meta.get("tg_id")
-        mock_sessions_added_raw = meta.get("mock_sessions_added")
+        payment_record = await get_jamb_payment(session, tx_ref)
+        user_id, stored_amount = _validated_payment_owner_and_amount(
+            payment_record, product_type="JAMBMOCKSUBJECT"
+        )
+        if stored_amount != amount:
+            raise ValueError("JAMB subject-mock amount does not match original payment")
 
-        if not tg_id_raw:
-            payment = await get_jamb_payment(session, tx_ref)
-            tg_id_raw = payment.get("user_id") if payment else None
-            mock_sessions_added_raw = (
-                mock_sessions_added_raw
-                or (payment.get("mock_sessions_added") if payment else None)
-            )
-
-        if not tg_id_raw:
-            return "JAMBMOCKSUBJECT", {
-                "status": "error",
-                "reason": "missing_tg_id",
-                "credited_now": False,
-            }
+        raw_sessions = payment_record.get("mock_sessions_added")
+        if raw_sessions is None or isinstance(raw_sessions, bool):
+            raise ValueError("JAMB subject-mock payment has no valid session count")
+        try:
+            sessions = Decimal(str(raw_sessions))
+        except (InvalidOperation, TypeError, ValueError) as exc:
+            raise ValueError("JAMB subject-mock session count is invalid") from exc
+        if not sessions.is_finite() or sessions <= 0 or sessions != sessions.to_integral_value():
+            raise ValueError("JAMB subject-mock session count is invalid")
 
         did_credit, payment, credits, mock_sessions = await finalize_jamb_payment(
             session,
             payment_reference=tx_ref,
-            user_id=int(tg_id_raw),
+            user_id=user_id,
             amount_paid=amount,
             question_credits_added=0,
-            mock_sessions_added=int(mock_sessions_added_raw or 0),
+            mock_sessions_added=int(sessions),
         )
 
         if payment:
-            await _process_referral_commission_if_needed(
-                session,
-                payment,
-            )
+            await _process_referral_commission_if_needed(session, payment)
 
         return "JAMBMOCKSUBJECT", {
             "status": "successful" if payment else "error",
             "credited_now": did_credit,
             "credits": credits,
             "mock_sessions": mock_sessions,
-            "tg_id": int(tg_id_raw),
+            "tg_id": user_id,
             "payment": payment,
             "display_amount": mock_sessions,
         }
 
     if product_type == "MOCKJAMB":
-        tg_id_raw = meta.get("tg_id")
-        if not tg_id_raw:
-            payment = await get_mockjamb_payment(session, tx_ref)
-            tg_id_raw = payment.get("user_id") if payment else None
-
-        if not tg_id_raw:
-            return "MOCKJAMB", {
-                "status": "error",
-                "reason": "missing_tg_id",
-                "credited_now": False,
-            }
+        payment_record = await get_mockjamb_payment(session, tx_ref)
+        user_id, stored_amount = _validated_payment_owner_and_amount(
+            payment_record, product_type="MOCKJAMB"
+        )
+        if stored_amount != amount:
+            raise ValueError("Mock JAMB amount does not match original payment")
 
         did_finalize, payment = await finalize_mockjamb_payment(
             session,
             payment_reference=tx_ref,
-            user_id=int(tg_id_raw),
+            user_id=user_id,
         )
 
         if payment:
-            await _process_referral_commission_if_needed(
-                session,
-                payment,
-            )
+            await _process_referral_commission_if_needed(session, payment)
 
         return "MOCKJAMB", {
             "status": "successful" if payment else "error",
             "credited_now": did_finalize,
-            "tg_id": int(tg_id_raw),
+            "tg_id": user_id,
             "payment": payment,
             "display_amount": amount,
         }
 
     if product_type == "MOCKWAEC":
-        tg_id_raw = meta.get("tg_id")
-        if not tg_id_raw:
-            payment = await get_mockwaec_payment(session, tx_ref)
-            tg_id_raw = payment.get("user_id") if payment else None
+        payment_record = await get_mockwaec_payment(session, tx_ref)
+        user_id, stored_amount = _validated_payment_owner_and_amount(
+            payment_record, product_type="MOCKWAEC"
+        )
+        if stored_amount != amount:
+            raise ValueError("Mock WAEC amount does not match original payment")
 
-        if not tg_id_raw:
-            return "MOCKWAEC", {
+        did_finalize, payment = await finalize_mockwaec_payment(
+            session,
+            payment_reference=tx_ref,
+            user_id=user_id,
+        )
+
+        if payment:
+            await _process_referral_commission_if_needed(session, payment)
+
+        return "MOCKWAEC", {
+            "status": "successful" if payment else "error",
+            "credited_now": did_finalize,
+            "tg_id": user_id,
+            "payment": payment,
+            "display_amount": amount,
+        }
+
+    if product_type in {"UNIVERSITY", "UNIVERSITYMOCKCOURSE"}:
+        payment = await get_university_payment(session, tx_ref)
+
+        if not payment:
+            return product_type, {
+                "status": "error",
+                "reason": "unknown_university_payment_reference",
+                "credited_now": False,
+            }
+
+        stored_amount_raw = payment.get("amount_paid")
+
+        if stored_amount_raw is None or isinstance(stored_amount_raw, bool):
+            return product_type, {
+                "status": "error",
+                "reason": "missing_or_invalid_stored_amount",
+                "credited_now": False,
+            }
+
+        try:
+            stored_amount_decimal = Decimal(str(stored_amount_raw))
+        except (InvalidOperation, TypeError, ValueError):
+            return product_type, {
+                "status": "error",
+                "reason": "invalid_stored_amount",
+                "credited_now": False,
+            }
+
+        if (
+            not stored_amount_decimal.is_finite()
+            or stored_amount_decimal <= 0
+            or stored_amount_decimal != stored_amount_decimal.to_integral_value()
+        ):
+            return product_type, {
+                "status": "error",
+                "reason": "invalid_stored_amount",
+                "credited_now": False,
+            }
+
+        stored_amount = int(stored_amount_decimal)
+
+        if stored_amount != amount:
+            logger.error(
+                "University payment amount mismatch for %s: "
+                "stored=%s, verified=%s",
+                tx_ref,
+                stored_amount,
+                amount,
+            )
+            return product_type, {
+                "status": "error",
+                "reason": "university_amount_mismatch",
+                "credited_now": False,
+            }
+
+        tg_id_raw = payment.get("user_id")
+        if tg_id_raw is None:
+            return product_type, {
                 "status": "error",
                 "reason": "missing_tg_id",
                 "credited_now": False,
             }
 
-        did_finalize, payment = await finalize_mockwaec_payment(
-            session,
-            payment_reference=tx_ref,
-            user_id=int(tg_id_raw),
+        if isinstance(tg_id_raw, bool):
+            return product_type, {
+                "status": "error",
+                "reason": "invalid_tg_id",
+                "credited_now": False,
+            }
+
+        try:
+            tg_id_decimal = Decimal(str(tg_id_raw))
+        except (InvalidOperation, TypeError, ValueError):
+            return product_type, {
+                "status": "error",
+                "reason": "invalid_tg_id",
+                "credited_now": False,
+            }
+
+        if (
+            not tg_id_decimal.is_finite()
+            or tg_id_decimal <= 0
+            or tg_id_decimal != tg_id_decimal.to_integral_value()
+        ):
+            return product_type, {
+                "status": "error",
+                "reason": "invalid_tg_id",
+                "credited_now": False,
+            }
+
+        tg_id = int(tg_id_decimal)
+
+        stored_credits = int(payment.get("question_credits_added") or 0)
+        stored_mock_sessions = int(payment.get("mock_sessions_added") or 0)
+
+        did_credit, latest_payment, credits, mock_sessions = (
+            await finalize_university_payment(
+                session,
+                payment_reference=tx_ref,
+                user_id=tg_id,
+                amount_paid=amount,
+                question_credits_added=stored_credits,
+                mock_sessions_added=stored_mock_sessions,
+            )
         )
 
-        if payment:
-            await _process_referral_commission_if_needed(
-                session,
-                payment,
-            )
-
-        return "MOCKWAEC", {
-            "status": "successful" if payment else "error",
-            "credited_now": did_finalize,
+        return product_type, {
+            "status": "successful" if latest_payment else "error",
+            "credited_now": did_credit,
+            "credits": credits,
+            "mock_sessions": mock_sessions,
             "tg_id": int(tg_id_raw),
-            "payment": payment,
-            "display_amount": amount,
+            "payment": latest_payment,
+            "display_amount": mock_sessions if mock_sessions > 0 else credits,
         }
 
     if product_type == "TRIVIA":
-        tg_id_raw = meta.get("tg_id")
+        existing = await get_trivia_payment(session, tx_ref)
         username = (meta.get("username") or "Unknown")[:64]
 
-        if not tg_id_raw:
-            existing = await get_trivia_payment(session, tx_ref)
-            tg_id_raw = existing.tg_id if existing else None
+        if existing is None:
+            return "TRIVIA", {
+                "status": "error",
+                "reason": "missing_payment_record",
+                "credited_now": False,
+            }
 
-        if not tg_id_raw:
+        stored_amount = _verified_amount_to_int(
+            {"amount": existing.amount}
+        )
+        if stored_amount != amount:
+            return "TRIVIA", {
+                "status": "error",
+                "reason": "payment_amount_mismatch",
+                "credited_now": False,
+            }
+
+        if existing.tg_id is None or isinstance(existing.tg_id, bool):
             return "TRIVIA", {
                 "status": "error",
                 "reason": "missing_tg_id",
                 "credited_now": False,
             }
 
+        tg_id = int(existing.tg_id)
+
         did_credit, payment, tries = await finalize_trivia_payment(
             session,
             tx_ref=tx_ref,
             amount=amount,
-            tg_id=int(tg_id_raw),
+            tg_id=tg_id,
             username=username,
             flw_tx_id=flw_tx_id,
         )
@@ -1307,15 +1548,25 @@ async def flutterwave_webhook(
     if flw_status != "successful":
         return JSONResponse({"status": "ignored"})
 
-    verified = {
-        "status": "successful",
-        "amount": int(data.get("amount") or 0),
-        "tx_ref": tx_ref,
-        "flw_tx_id": data.get("id"),
-        "meta": data.get("meta") or {},
-    }
-
     try:
+        verified = await verify_payment(tx_ref)
+
+        if not isinstance(verified, dict):
+            raise ValueError("Flutterwave verification returned an invalid response")
+
+        if normalize_flw_status(verified.get("status")) != "successful":
+            raise ValueError("Flutterwave transaction verification was unsuccessful")
+
+        verified_tx_ref = str(verified.get("tx_ref") or "").strip()
+        if verified_tx_ref != tx_ref:
+            raise ValueError("Flutterwave transaction reference mismatch")
+
+        verified_currency = str(
+            verified.get("currency") or ""
+        ).upper().strip()
+        if verified_currency != "NGN":
+            raise ValueError("Flutterwave transaction currency is not NGN")
+
         product_type, info = await _finalize_from_verified_data(
             session,
             tx_ref=tx_ref,
@@ -1417,6 +1668,20 @@ async def flutterwave_webhook(
                 ),
             )
 
+        elif product_type == "UNIVERSITY":
+            await _send_payment_success_message(
+                tg_id=int(info["tg_id"]),
+                product_type="UNIVERSITY",
+                amount_or_units=int(info.get("credits") or 0),
+            )
+
+        elif product_type == "UNIVERSITYMOCKCOURSE":
+            await _send_payment_success_message(
+                tg_id=int(info["tg_id"]),
+                product_type="UNIVERSITYMOCKCOURSE",
+                amount_or_units=int(info.get("mock_sessions") or 0),
+            )
+
     return JSONResponse({"status": "success"})
 
 
@@ -1428,6 +1693,7 @@ async def flutterwave_redirect(
     session: AsyncSession = Depends(get_session),
 ):
     del status, transaction_id
+    safe_tx_ref = html.escape(tx_ref)
 
     product_type_hint = _product_type_from_tx_ref(tx_ref)
     success_url = _success_url(tx_ref, product_type_hint)
@@ -1529,15 +1795,27 @@ async def flutterwave_redirect(
                             amount_or_units=int(info.get("display_amount") or 0),
                         )
 
+                    elif product_type == "UNIVERSITY":
+                        await _send_payment_success_message(
+                            tg_id=int(info["tg_id"]),
+                            product_type="UNIVERSITY",
+                            amount_or_units=int(info.get("credits") or 0),
+                        )
+                    elif product_type == "UNIVERSITYMOCKCOURSE":
+                        await _send_payment_success_message(
+                            tg_id=int(info["tg_id"]),
+                            product_type="UNIVERSITYMOCKCOURSE",
+                            amount_or_units=int(info.get("mock_sessions") or 0),
+                        )
+
                 if product_type == "JAMBMOCKSUBJECT":
                     mock_sessions = int(info.get("mock_sessions") or 0)
                     return HTMLResponse(f"""
                         <html><body style="font-family: Arial, sans-serif; text-align:center; padding:40px;">
                         <h2 style="color:green;">✅ Mock UTME \\(By Subject\\) Payment Successful</h2>
-                        <p>Transaction Reference: <b>{tx_ref}</b></p>
+                        <p>Transaction Reference: <b>{safe_tx_ref}</b></p>
                         <p>🎟 You’ve been credited with <b>{mock_sessions} mock session{'s' if mock_sessions != 1 else ''}</b>.</p>
-                        <p>This tab will redirect to Telegram in 5 seconds...</p>
-                        <script>setTimeout(() => window.location.href="{success_url}", 5000);</script>
+                        {_telegram_return_html(success_url, "ScholarGate" if product_type != "TRIVIA" else "NaijaPrizeGate")}
                         </body></html>
                     """, status_code=200)
 
@@ -1546,10 +1824,9 @@ async def flutterwave_redirect(
                     return HTMLResponse(f"""
                         <html><body style="font-family: Arial, sans-serif; text-align:center; padding:40px;">
                         <h2 style="color:green;">✅ Mock WAEC / NECO (By Subject) Payment Successful</h2>
-                        <p>Transaction Reference: <b>{tx_ref}</b></p>
+                        <p>Transaction Reference: <b>{safe_tx_ref}</b></p>
                         <p>🎟 You’ve been credited with <b>{mock_sessions} mock session{'s' if mock_sessions != 1 else ''}</b>.</p>
-                        <p>This tab will redirect to Telegram in 5 seconds.</p>
-                        <script>setTimeout(() => window.location.href="{success_url}", 5000);</script>
+                        {_telegram_return_html(success_url, "ScholarGate" if product_type != "TRIVIA" else "NaijaPrizeGate")}
                         </body></html>
                     """, status_code=200)
 
@@ -1557,10 +1834,9 @@ async def flutterwave_redirect(
                     return HTMLResponse(f"""
                         <html><body style="font-family: Arial, sans-serif; text-align:center; padding:40px;">
                         <h2 style="color:green;">✅ Mock JAMB / UTME Payment Successful</h2>
-                        <p>Transaction Reference: <b>{tx_ref}</b></p>
+                        <p>Transaction Reference: <b>{safe_tx_ref}</b></p>
                         <p>📝 Your Mock JAMB / UTME access has been activated.</p>
-                        <p>This tab will redirect to Telegram in 5 seconds...</p>
-                        <script>setTimeout(() => window.location.href="{success_url}", 5000);</script>
+                        {_telegram_return_html(success_url, "ScholarGate" if product_type != "TRIVIA" else "NaijaPrizeGate")}
                         </body></html>
                     """, status_code=200)
 
@@ -1568,10 +1844,9 @@ async def flutterwave_redirect(
                     return HTMLResponse(f"""
                         <html><body style="font-family: Arial, sans-serif; text-align:center; padding:40px;">
                         <h2 style="color:green;">✅ Mock WAEC / NECO Payment Successful</h2>
-                        <p>Transaction Reference: <b>{tx_ref}</b></p>
+                        <p>Transaction Reference: <b>{safe_tx_ref}</b></p>
                         <p>📝 Your Mock WAEC / NECO access has been activated.</p>
-                        <p>This tab will redirect to Telegram in 5 seconds...</p>
-                        <script>setTimeout(() => window.location.href="{success_url}", 5000);</script>
+                        {_telegram_return_html(success_url, "ScholarGate" if product_type != "TRIVIA" else "NaijaPrizeGate")}
                         </body></html>
                     """, status_code=200)
 
@@ -1580,10 +1855,9 @@ async def flutterwave_redirect(
                     return HTMLResponse(f"""
                         <html><body style="font-family: Arial, sans-serif; text-align:center; padding:40px;">
                         <h2 style="color:green;">✅ JAMB Payment Successful</h2>
-                        <p>Transaction Reference: <b>{tx_ref}</b></p>
+                        <p>Transaction Reference: <b>{safe_tx_ref}</b></p>
                         <p>📚 You’ve been credited with <b>{credits} JAMB question credits</b>.</p>
-                        <p>This tab will redirect to Telegram in 5 seconds...</p>
-                        <script>setTimeout(() => window.location.href="{success_url}", 5000);</script>
+                        {_telegram_return_html(success_url, "ScholarGate" if product_type != "TRIVIA" else "NaijaPrizeGate")}
                         </body></html>
                     """, status_code=200)
 
@@ -1592,10 +1866,26 @@ async def flutterwave_redirect(
                     return HTMLResponse(f"""
                         <html><body style="font-family: Arial, sans-serif; text-align:center; padding:40px;">
                         <h2 style="color:green;">✅ WAEC Payment Successful</h2>
-                        <p>Transaction Reference: <b>{tx_ref}</b></p>
+                        <p>Transaction Reference: <b>{safe_tx_ref}</b></p>
                         <p>📚 You’ve been credited with <b>{credits} WAEC question credits</b>.</p>
-                        <p>This tab will redirect to Telegram in 5 seconds...</p>
-                        <script>setTimeout(() => window.location.href="{success_url}", 5000);</script>
+                        {_telegram_return_html(success_url, "ScholarGate" if product_type != "TRIVIA" else "NaijaPrizeGate")}
+                        </body></html>
+                    """, status_code=200)
+
+                if product_type in {"UNIVERSITY", "UNIVERSITYMOCKCOURSE"}:
+                    credits = int(info.get("credits") or 0)
+                    mock_sessions = int(info.get("mock_sessions") or 0)
+                    benefit_text = (
+                        f"{mock_sessions} university mock session{'s' if mock_sessions != 1 else ''}"
+                        if mock_sessions > 0
+                        else f"{credits} university question credits"
+                    )
+                    return HTMLResponse(f"""
+                        <html><body style="font-family: Arial, sans-serif; text-align:center; padding:40px;">
+                        <h2 style="color:green;">University Payment Successful</h2>
+                        <p>Transaction Reference: <b>{safe_tx_ref}</b></p>
+                        <p>You have been credited with <b>{benefit_text}</b>.</p>
+                        {_telegram_return_html(success_url, "ScholarGate")}
                         </body></html>
                     """, status_code=200)
 
@@ -1604,20 +1894,18 @@ async def flutterwave_redirect(
                 return HTMLResponse(f"""
                     <html><body style="font-family: Arial, sans-serif; text-align:center; padding:40px;">
                     <h2 style="color:green;">✅ Payment Successful</h2>
-                    <p>Transaction Reference: <b>{tx_ref}</b></p>
+                    <p>Transaction Reference: <b>{safe_tx_ref}</b></p>
                     <p>🎁 You’ve been credited with <b>{credited_text}</b>! 🎉</p>
-                    <p>This tab will redirect to Telegram in 5 seconds...</p>
-                    <script>setTimeout(() => window.location.href="{success_url}", 5000);</script>
+                    {_telegram_return_html(success_url, "ScholarGate" if product_type != "TRIVIA" else "NaijaPrizeGate")}
                     </body></html>
                 """, status_code=200)
 
             return HTMLResponse(f"""
                 <html><body style="font-family: Arial, sans-serif; text-align:center; padding:40px;">
                 <h2 style="color:red;">❌ Payment Processing Error</h2>
-                <p>Transaction Reference: <b>{tx_ref}</b></p>
+                <p>Transaction Reference: <b>{safe_tx_ref}</b></p>
                 <p>We confirmed the payment, but local crediting failed.</p>
-                <p>This tab will redirect to Telegram in 5 seconds...</p>
-                <script>setTimeout(() => window.location.href="{failed_url}", 5000);</script>
+                {_telegram_return_html(None, "ScholarGate" if product_type_hint != "TRIVIA" else "NaijaPrizeGate", outcome="verified_pending")}
                 </body></html>
             """, status_code=200)
 
@@ -1632,9 +1920,8 @@ async def flutterwave_redirect(
             return HTMLResponse(f"""
                 <html><body style="font-family: Arial, sans-serif; text-align:center; padding:40px;">
                 <h2 style="color:red;">❌ Payment Failed</h2>
-                <p>Transaction Reference: <b>{tx_ref}</b></p>
-                <p>This tab will redirect to Telegram in 5 seconds...</p>
-                <script>setTimeout(() => window.location.href="{failed_url}", 5000);</script>
+                <p>Transaction Reference: <b>{safe_tx_ref}</b></p>
+                {_telegram_return_html(failed_url, "ScholarGate" if product_type_hint != "TRIVIA" else "NaijaPrizeGate", outcome="failed")}
                 </body></html>
             """, status_code=200)
 
@@ -1655,9 +1942,9 @@ async def flutterwave_redirect(
         return HTMLResponse(f"""
             <html><body style="font-family: Arial,sans-serif; text-align:center;">
             <h2 style="color:red;">❌ Payment processing error</h2>
-            <p>Transaction Reference: <b>{tx_ref}</b></p>
-            <p>Something went wrong while processing your payment.</p>
-            <p><a href="https://t.me/{BOT_USERNAME}">Return to Telegram</a></p>
+            <p>Transaction Reference: <b>{safe_tx_ref}</b></p>
+            <p>We could not confirm your payment status because of a processing error. Please contact support with your transaction reference. Do not make another payment until the status is confirmed.</p>
+            {_telegram_return_link(_telegram_bot_home_url(product_type_hint), "NaijaPrizeGate" if product_type_hint == "TRIVIA" else "ScholarGate")}
             </body></html>
         """, status_code=200)
 
@@ -1667,6 +1954,7 @@ async def flutterwave_redirect_status(
     tx_ref: str,
     session: AsyncSession = Depends(get_session),
 ):
+    safe_tx_ref = html.escape(tx_ref)
     product_type_hint = _product_type_from_tx_ref(tx_ref)
     success_url = _success_url(tx_ref, product_type_hint)
     failed_url = _failed_url(tx_ref, product_type_hint)
@@ -1711,10 +1999,9 @@ async def flutterwave_redirect_status(
                         "done": True,
                         "html": f"""
                         <h2 style="color:green;">✅ Mock UTME \\(By Subject\\) Payment Successful</h2>
-                        <p>Transaction Reference: <b>{tx_ref}</b></p>
+                        <p>Transaction Reference: <b>{safe_tx_ref}</b></p>
                         <p>🎟 You’ve been credited with <b>{mock_sessions} mock session{'s' if mock_sessions != 1 else ''}</b>.</p>
-                        <p>This tab will redirect to Telegram in 5 seconds...</p>
-                        <script>setTimeout(() => window.location.href="{success_url}", 5000);</script>
+                        {_telegram_return_html(success_url, "ScholarGate" if product_type != "TRIVIA" else "NaijaPrizeGate")}
                         """
                     })
 
@@ -1723,10 +2010,9 @@ async def flutterwave_redirect_status(
                         "done": True,
                         "html": f"""
                         <h2 style="color:green;">✅ Mock JAMB / UTME Payment Successful</h2>
-                        <p>Transaction Reference: <b>{tx_ref}</b></p>
+                        <p>Transaction Reference: <b>{safe_tx_ref}</b></p>
                         <p>📝 Your Mock JAMB / UTME access has been activated.</p>
-                        <p>This tab will redirect to Telegram in 5 seconds...</p>
-                        <script>setTimeout(() => window.location.href="{success_url}", 5000);</script>
+                        {_telegram_return_html(success_url, "ScholarGate" if product_type != "TRIVIA" else "NaijaPrizeGate")}
                         """
                     })
 
@@ -1735,10 +2021,9 @@ async def flutterwave_redirect_status(
                         "done": True,
                         "html": f"""
                         <h2 style="color:green;">✅ Mock WAEC / NECO Payment Successful</h2>
-                        <p>Transaction Reference: <b>{tx_ref}</b></p>
+                        <p>Transaction Reference: <b>{safe_tx_ref}</b></p>
                         <p>📝 Your Mock WAEC / NECO access has been activated.</p>
-                        <p>This tab will redirect to Telegram in 5 seconds...</p>
-                        <script>setTimeout(() => window.location.href="{success_url}", 5000);</script>
+                        {_telegram_return_html(success_url, "ScholarGate" if product_type != "TRIVIA" else "NaijaPrizeGate")}
                         """
                     })
 
@@ -1748,10 +2033,9 @@ async def flutterwave_redirect_status(
                         "done": True,
                         "html": f"""
                         <h2 style="color:green;">✅ JAMB Payment Successful</h2>
-                        <p>Transaction Reference: <b>{tx_ref}</b></p>
+                        <p>Transaction Reference: <b>{safe_tx_ref}</b></p>
                         <p>📚 You’ve been credited with <b>{credits} JAMB question credits</b>.</p>
-                        <p>This tab will redirect to Telegram in 5 seconds...</p>
-                        <script>setTimeout(() => window.location.href="{success_url}", 5000);</script>
+                        {_telegram_return_html(success_url, "ScholarGate" if product_type != "TRIVIA" else "NaijaPrizeGate")}
                         """
                     })
 
@@ -1761,10 +2045,27 @@ async def flutterwave_redirect_status(
                         "done": True,
                         "html": f"""
                         <h2 style="color:green;">✅ WAEC Payment Successful</h2>
-                        <p>Transaction Reference: <b>{tx_ref}</b></p>
+                        <p>Transaction Reference: <b>{safe_tx_ref}</b></p>
                         <p>📚 You’ve been credited with <b>{credits} WAEC question credits</b>.</p>
-                        <p>This tab will redirect to Telegram in 5 seconds...</p>
-                        <script>setTimeout(() => window.location.href="{success_url}", 5000);</script>
+                        {_telegram_return_html(success_url, "ScholarGate" if product_type != "TRIVIA" else "NaijaPrizeGate")}
+                        """
+                    })
+
+                if product_type in {"UNIVERSITY", "UNIVERSITYMOCKCOURSE"}:
+                    credits = int(info.get("credits") or 0)
+                    mock_sessions = int(info.get("mock_sessions") or 0)
+                    benefit_text = (
+                        f"{mock_sessions} university mock session{'s' if mock_sessions != 1 else ''}"
+                        if mock_sessions > 0
+                        else f"{credits} university question credits"
+                    )
+                    return JSONResponse({
+                        "done": True,
+                        "html": f"""
+                        <h2 style="color:green;">University Payment Successful</h2>
+                        <p>Transaction Reference: <b>{safe_tx_ref}</b></p>
+                        <p>You have been credited with <b>{benefit_text}</b>.</p>
+                        {_telegram_return_html(success_url, "ScholarGate")}
                         """
                     })
 
@@ -1773,10 +2074,9 @@ async def flutterwave_redirect_status(
                     "done": True,
                     "html": f"""
                     <h2 style="color:green;">✅ Payment Successful</h2>
-                    <p>Transaction Reference: <b>{tx_ref}</b></p>
+                    <p>Transaction Reference: <b>{safe_tx_ref}</b></p>
                     <p>🎁 You’ve been credited with <b>{tries} spin{'s' if tries > 1 else ''}</b>! 🎉</p>
-                    <p>This tab will redirect to Telegram in 5 seconds...</p>
-                    <script>setTimeout(() => window.location.href="{success_url}", 5000);</script>
+                    {_telegram_return_html(success_url, "ScholarGate" if product_type != "TRIVIA" else "NaijaPrizeGate")}
                     """
                 })
 
@@ -1784,8 +2084,8 @@ async def flutterwave_redirect_status(
                 "done": True,
                 "html": f"""
                 <h2 style="color:red;">❌ Payment Processing Error</h2>
-                <p>Transaction Reference: <b>{tx_ref}</b></p>
-                <script>setTimeout(() => window.location.href="{failed_url}", 5000);</script>
+                <p>Transaction Reference: <b>{safe_tx_ref}</b></p>
+                {_telegram_return_html(None, "ScholarGate" if product_type_hint != "TRIVIA" else "NaijaPrizeGate", outcome="verified_pending")}
                 """
             })
 
@@ -1801,8 +2101,8 @@ async def flutterwave_redirect_status(
                 "done": True,
                 "html": f"""
                 <h2 style="color:red;">❌ Payment Failed</h2>
-                <p>Transaction Reference: <b>{tx_ref}</b></p>
-                <script>setTimeout(() => window.location.href="{failed_url}", 5000);</script>
+                <p>Transaction Reference: <b>{safe_tx_ref}</b></p>
+                {_telegram_return_html(failed_url, "ScholarGate" if product_type_hint != "TRIVIA" else "NaijaPrizeGate", outcome="failed")}
                 """
             })
 
@@ -1810,7 +2110,7 @@ async def flutterwave_redirect_status(
             "done": False,
             "html": f"""
             <h2 style="color:orange;">⏳ Payment Pending</h2>
-            <p>Transaction Reference: <b>{tx_ref}</b></p>
+            <p>Transaction Reference: <b>{safe_tx_ref}</b></p>
             <p>⚠️ Your payment is still being processed.</p>
             <div class="spinner" style="margin:20px auto;height:40px;width:40px;border:5px solid #ccc;border-top-color:#f39c12;border-radius:50%;animation:spin 1s linear infinite;"></div>
             <style>@keyframes spin {{ to {{ transform: rotate(360deg); }} }}</style>
@@ -1824,9 +2124,9 @@ async def flutterwave_redirect_status(
             "done": True,
             "html": f"""
             <h2 style="color:red;">❌ Payment processing error</h2>
-            <p>Transaction Reference: <b>{tx_ref}</b></p>
-            <p>Something went wrong while checking your payment.</p>
-            <p><a href="https://t.me/{BOT_USERNAME}">Return to Telegram</a></p>
+            <p>Transaction Reference: <b>{safe_tx_ref}</b></p>
+            <p>We could not confirm your payment status because of an error while checking the transaction. Please contact support with your transaction reference. Do not make another payment until the status is confirmed.</p>
+            {_telegram_return_link(_telegram_bot_home_url(product_type_hint), "NaijaPrizeGate" if product_type_hint == "TRIVIA" else "ScholarGate")}
             """
         })
 

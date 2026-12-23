@@ -16,6 +16,7 @@
 import os
 import logging
 import ssl
+from uuid import uuid4
 from contextlib import asynccontextmanager
 from collections.abc import AsyncGenerator
 from urllib.parse import urlparse, parse_qsl, urlencode, urlunparse
@@ -133,7 +134,7 @@ ssl_context.verify_mode = ssl.CERT_NONE
 # Supabase Transaction Pooler / PgBouncer requires
 # asyncpg prepared-statement caching to be disabled.
 #
-# DO NOT use prepared_statement_name_func here.
+# Use unique prepared-statement names to avoid PgBouncer collisions.
 # -------------------------------------------------
 engine = create_async_engine(
     DATABASE_URL,
@@ -146,6 +147,7 @@ engine = create_async_engine(
     connect_args={
         "ssl": ssl_context,
         "statement_cache_size": 0,
+        "prepared_statement_name_func": lambda: f"__asyncpg_{uuid4()}__",
     },
 )
 

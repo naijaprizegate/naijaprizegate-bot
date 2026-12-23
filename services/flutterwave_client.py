@@ -194,6 +194,8 @@ MOCKJAMB_ALLOWED_PACKAGES = {100}
 MOCKWAEC_ALLOWED_PACKAGES = {100}
 JAMBMOCKSUBJECT_ALLOWED_PACKAGES = {100, 200, 300, 400, 500}
 WAECMOCKSUBJECT_ALLOWED_PACKAGES = {100, 200, 300, 400, 500}
+UNIVERSITY_ALLOWED_PACKAGES = {100, 200, 300, 400}
+UNIVERSITYMOCKCOURSE_ALLOWED_PACKAGES = {100, 200, 300, 400, 500}
 
 PRICE_TO_TRIES = {
     50: 1,
@@ -361,6 +363,14 @@ async def create_checkout(
         logger.warning("🚫 Invalid WAECMOCKSUBJECT amount=%s user_id=%s", amount, user_id)
         return None
 
+    if product_type == "UNIVERSITY" and amount not in UNIVERSITY_ALLOWED_PACKAGES:
+        logger.warning("Invalid UNIVERSITY amount=%s user_id=%s", amount, user_id)
+        return None
+
+    if product_type == "UNIVERSITYMOCKCOURSE" and amount not in UNIVERSITYMOCKCOURSE_ALLOWED_PACKAGES:
+        logger.warning("Invalid UNIVERSITYMOCKCOURSE amount=%s user_id=%s", amount, user_id)
+        return None
+
     if product_type not in {
         "TRIVIA",
         "JAMB",
@@ -369,6 +379,8 @@ async def create_checkout(
         "MOCKWAEC",
         "JAMBMOCKSUBJECT",
         "WAECMOCKSUBJECT",
+        "UNIVERSITY",
+        "UNIVERSITYMOCKCOURSE",
     }:
         logger.warning("🚫 Unknown product_type=%s user_id=%s", product_type, user_id)
         return None
@@ -414,7 +426,7 @@ async def create_flutterwave_checkout_link(
             "name": username or f"TG-{tg_id}",
         },
         "customizations": {
-            "title": "NaijaPrizeGate",
+            "title": ("NaijaPrizeGate" if product_type.upper().strip() == "TRIVIA" else "ScholarGate"),
             "description": f"{product_type} purchase",
             "logo": "",
         },

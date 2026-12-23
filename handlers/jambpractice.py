@@ -255,7 +255,7 @@ async def add_question_to_topic_history(
             )
 
 
-async def record_jamb_attempt(
+async def record_jamb_answer(
     session_id: int,
     user_id: int,
     subject_code: str,
@@ -264,12 +264,55 @@ async def record_jamb_attempt(
     selected_option: str,
     correct_option: str,
     is_correct: bool,
-):
+    session_mode: str = "topic_practice",
+    question_order: Optional[int] = None,
+) -> str:
+    """
+    Record one answer and update its session score atomically.
+
+    The session row lock serializes answer submissions within a session.
+    Returns: "recorded", "duplicate", or "invalid_session".
+    """
     async with get_async_session() as session:
         async with session.begin():
+            session_result = await session.execute(
+                text("""
+                    SELECT user_id, status
+                    FROM jamb_sessions
+                    WHERE id = :session_id
+                    FOR UPDATE
+                """),
+                {"session_id": session_id},
+            )
+            session_row = session_result.mappings().first()
+
+            if (
+                not session_row
+                or int(session_row["user_id"]) != int(user_id)
+                or session_row["status"] != "active"
+            ):
+                return "invalid_session"
+
+            existing_result = await session.execute(
+                text("""
+                    SELECT 1
+                    FROM jamb_attempts
+                    WHERE session_id = :session_id
+                      AND question_id = :question_id
+                    LIMIT 1
+                """),
+                {
+                    "session_id": session_id,
+                    "question_id": question_id,
+                },
+            )
+
+            if existing_result.first() is not None:
+                return "duplicate"
+
             await session.execute(
                 text("""
-                    insert into jamb_attempts (
+                    INSERT INTO jamb_attempts (
                         session_id,
                         user_id,
                         subject_code,
@@ -279,7 +322,7 @@ async def record_jamb_attempt(
                         correct_option,
                         is_correct
                     )
-                    values (
+                    VALUES (
                         :session_id,
                         :user_id,
                         :subject_code,
@@ -302,6 +345,58 @@ async def record_jamb_attempt(
                 },
             )
 
+            if session_mode == "mock_utme":
+                if question_order is None:
+                    raise ValueError(
+                        "question_order is required for Mock UTME answers"
+                    )
+
+                paper_result = await session.execute(
+                    text("""
+                        UPDATE jamb_session_questions
+                        SET
+                            selected_option = :selected_option,
+                            is_correct = :is_correct,
+                            updated_at = NOW()
+                        WHERE session_id = :session_id
+                          AND question_order = :question_order
+                          AND question_id = :question_id
+                    """),
+                    {
+                        "session_id": session_id,
+                        "question_order": question_order,
+                        "question_id": question_id,
+                        "selected_option": selected_option,
+                        "is_correct": is_correct,
+                    },
+                )
+
+                if paper_result.rowcount != 1:
+                    raise RuntimeError(
+                        "Mock UTME session question was not found"
+                    )
+
+            if is_correct:
+                await session.execute(
+                    text("""
+                        UPDATE jamb_sessions
+                        SET correct_count = correct_count + 1
+                        WHERE id = :session_id
+                    """),
+                    {"session_id": session_id},
+                )
+            else:
+                await session.execute(
+                    text("""
+                        UPDATE jamb_sessions
+                        SET wrong_count = wrong_count + 1
+                        WHERE id = :session_id
+                    """),
+                    {"session_id": session_id},
+                )
+
+            return "recorded"
+
 
 async def increment_jamb_session_served(session_id: int):
     async with get_async_session() as session:
@@ -315,31 +410,6 @@ async def increment_jamb_session_served(session_id: int):
                 """),
                 {"session_id": session_id},
             )
-
-
-async def increment_jamb_session_result(session_id: int, is_correct: bool):
-    async with get_async_session() as session:
-        async with session.begin():
-            if is_correct:
-                await session.execute(
-                    text("""
-                        update jamb_sessions
-                        set
-                            correct_count = correct_count + 1
-                        where id = :session_id
-                    """),
-                    {"session_id": session_id},
-                )
-            else:
-                await session.execute(
-                    text("""
-                        update jamb_sessions
-                        set
-                            wrong_count = wrong_count + 1
-                        where id = :session_id
-                    """),
-                    {"session_id": session_id},
-                )
 
 
 async def complete_jamb_session(session_id: int):
@@ -2405,7 +2475,7 @@ async def jamb_answer_handler(update: Update, context: ContextTypes.DEFAULT_TYPE
 
             return
 
-        await record_jamb_attempt(
+        answer_status = await record_jamb_answer(
             session_id=session_id,
             user_id=user_id,
             subject_code=subject_code,
@@ -2414,33 +2484,33 @@ async def jamb_answer_handler(update: Update, context: ContextTypes.DEFAULT_TYPE
             selected_option=selected_option,
             correct_option=correct_option,
             is_correct=is_correct,
+            session_mode=session_mode,
+            question_order=question_order,
         )
 
-        await increment_jamb_session_result(
-            session_id,
-            is_correct,
-        )
+        if answer_status == "duplicate":
+            logger.warning(
+                "Duplicate JAMB answer rejected. "
+                f"user_id={user_id}, session_id={session_id}, "
+                f"question_id={question_id}"
+            )
+            return await query.message.reply_text(
+                "This question has already been answered. "
+                "Please continue using the latest question controls.",
+                reply_markup=make_after_answer_keyboard(
+                    question_order=question_order,
+                ),
+            )
 
-        if session_mode == "mock_utme":
-            async with get_async_session() as session:
-                async with session.begin():
-                    await session.execute(
-                        text("""
-                            UPDATE jamb_session_questions
-                            SET
-                                selected_option = :selected_option,
-                                is_correct = :is_correct,
-                                updated_at = NOW()
-                            WHERE session_id = :session_id
-                              AND question_order = :question_order
-                        """),
-                        {
-                            "session_id": session_id,
-                            "question_order": question_order,
-                            "selected_option": selected_option,
-                            "is_correct": is_correct,
-                        },
-                    )
+        if answer_status != "recorded":
+            logger.warning(
+                "Invalid JAMB session answer rejected. "
+                f"user_id={user_id}, session_id={session_id}"
+            )
+            return await query.message.reply_text(
+                "This JAMB session is no longer active or valid. "
+                "Please start a new practice session."
+            )
 
         context.user_data["jp_last_selected_option"] = selected_option
         context.user_data["jp_last_correct_option"] = correct_option

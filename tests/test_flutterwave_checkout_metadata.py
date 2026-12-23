@@ -93,3 +93,112 @@ async def test_checkout_reserved_metadata_cannot_be_overridden(
 
     # Additional metadata should still be preserved.
     assert saved_meta["subject_code"] == "ENG"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("product_type", "expected_title"),
+    [
+        ("TRIVIA", "NaijaPrizeGate"),
+        ("JAMB", "ScholarGate"),
+        ("WAEC", "ScholarGate"),
+        ("MOCKJAMB", "ScholarGate"),
+        ("MOCKWAEC", "ScholarGate"),
+        ("JAMBMOCKSUBJECT", "ScholarGate"),
+        ("WAECMOCKSUBJECT", "ScholarGate"),
+        ("UNIVERSITY", "ScholarGate"),
+        ("UNIVERSITYMOCKcourse", "ScholarGate"),
+    ],
+)
+async def test_checkout_title_matches_product(
+    monkeypatch,
+    product_type,
+    expected_title,
+):
+    captured_request.clear()
+
+    monkeypatch.setattr(
+        flutterwave_client,
+        "FLW_SECRET_KEY",
+        "test-secret-key",
+    )
+
+    monkeypatch.setattr(
+        flutterwave_client.httpx,
+        "AsyncClient",
+        FakeAsyncClient,
+    )
+
+    await flutterwave_client.create_flutterwave_checkout_link(
+        tg_id=12345,
+        amount=5000,
+        username="testuser",
+        email="test@example.com",
+        tx_ref=f"TEST-{product_type}",
+        product_type=product_type,
+    )
+
+    actual_title = captured_request["payload"]["customizations"]["title"]
+
+    assert actual_title == expected_title
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("product_type", "amount", "expected_valid"),
+    [
+        ("UNIVERSITY", 100, True),
+        ("UNIVERSITY", 200, True),
+        ("UNIVERSITY", 300, True),
+        ("UNIVERSITY", 400, True),
+        ("UNIVERSITY", 500, False),
+        ("UNIVERSITYMOCKcourse", 100, True),
+        ("UNIVERSITYMOCKcourse", 200, True),
+        ("UNIVERSITYMOCKcourse", 300, True),
+        ("UNIVERSITYMOCKcourse", 400, True),
+        ("UNIVERSITYMOCKcourse", 500, True),
+        ("UNIVERSITYMOCKcourse", 600, False),
+    ],
+)
+async def test_create_checkout_validates_university_packages(
+    monkeypatch,
+    product_type,
+    amount,
+    expected_valid,
+):
+    monkeypatch.setattr(
+        flutterwave_client,
+        "FLW_SECRET_KEY",
+        "test-secret-key",
+    )
+    monkeypatch.setattr(
+        flutterwave_client,
+        "WEBHOOK_REDIRECT_URL",
+        "https://example.test/return",
+    )
+
+    captured = {}
+
+    async def fake_create_flutterwave_checkout_link(**kwargs):
+        captured.update(kwargs)
+        return "https://checkout.example.test/payment"
+
+    monkeypatch.setattr(
+        flutterwave_client,
+        "create_flutterwave_checkout_link",
+        fake_create_flutterwave_checkout_link,
+    )
+
+    result = await flutterwave_client.create_checkout(
+        user_id=12345,
+        amount=amount,
+        product_type=product_type,
+    )
+
+    if expected_valid:
+        assert result == "https://checkout.example.test/payment"
+        assert captured["product_type"] == product_type.upper().strip()
+        assert captured["amount"] == amount
+    else:
+        assert result is None
+        assert captured == {}

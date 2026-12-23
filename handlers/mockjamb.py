@@ -301,6 +301,7 @@ def make_mockjamb_room_waiting_keyboard(
     has_course: bool = False,
     has_paid: bool = False,
     is_ready: bool = False,
+    context: ContextTypes.DEFAULT_TYPE | None = None,
 ) -> InlineKeyboardMarkup:
     rows = []
 
@@ -308,11 +309,21 @@ def make_mockjamb_room_waiting_keyboard(
     safe_room_code = str(room_code or "").strip().upper()
 
     if safe_room_code:
-        bot_username = os.getenv("BOT_USERNAME", "NaijaPrizeGateBot")
+        bot_username = "NaijaPrizeGateBot"
+        product_name = "NaijaPrizeGate"
+
+        if context is not None:
+            bot_data = context.application.bot_data
+            bot_username = (
+                bot_data.get("bot_username")
+                or context.bot.username
+                or bot_username
+            )
+            product_name = bot_data.get("product_name", product_name)
         invite_link = f"https://t.me/{bot_username}?start=jmroom_{safe_room_code}"
 
         share_text = (
-            "📝 Join my Mock JAMB / UTME room on NaijaPrizeGate!\n\n"
+            f"📝 Join my Mock JAMB / UTME room on {product_name}!\n\n"
             f"Room Code: {safe_room_code}\n"
             "Tap the link below to join:"
         )
@@ -1691,6 +1702,7 @@ async def mockjamb_use_course_handler(update: Update, context: ContextTypes.DEFA
             has_course=True,
             has_paid=False,
             is_ready=False,
+            context=context,
         )
 
         try:
@@ -1982,6 +1994,7 @@ async def refresh_mockjamb_host_waiting_room(
     markup = make_mockjamb_room_waiting_keyboard(
         is_host=True,
         room_status=room_status,
+        context=context,
     )
 
     host_waiting_message_id = room.get("host_waiting_message_id")
@@ -2121,6 +2134,7 @@ async def mockjamb_room_refresh_handler(update: Update, context: ContextTypes.DE
         has_course=has_course,
         has_paid=has_paid,
         is_ready=is_ready,
+        context=context,
     )
 
     try:
@@ -2240,6 +2254,7 @@ async def mockjamb_room_join_handler(update: Update, context: ContextTypes.DEFAU
         has_course=has_course,
         has_paid=has_paid,
         is_ready=is_ready,
+        context=context,
     )
 
     try:
@@ -2409,6 +2424,7 @@ async def mockjamb_room_ready_handler(update: Update, context: ContextTypes.DEFA
         has_course=True,
         has_paid=True,
         is_ready=True,
+        context=context,
     )
 
     try:
@@ -3222,6 +3238,13 @@ async def mockjamb_payment_success_handler(
         invitee_count = int(payment.get("invitee_count") or 0)
         required_player_count = int(payment.get("required_player_count") or 0)
         payer_user_id = int(payment.get("user_id") or 0)
+        telegram_user = update.effective_user
+        if not telegram_user or int(telegram_user.id) != payer_user_id:
+            await send_response(
+                "This payment belongs to a different Telegram account. "
+                "Please open it using the account that made the payment."
+            )
+            return
         payment_room_code = str(payment.get("room_code") or "").strip().upper()
 
         try:
@@ -3450,6 +3473,7 @@ async def mockjamb_payment_success_handler(
                 has_course=True,
                 has_paid=True,
                 is_ready=False,
+                context=context,
             )
 
             sent_message = None
@@ -3617,6 +3641,7 @@ async def mockjamb_payment_success_handler(
                 has_course=True,
                 has_paid=True,
                 is_ready=False,
+                context=context,
             )
 
             await send_response(

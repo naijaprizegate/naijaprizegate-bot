@@ -26,3 +26,9 @@ _audit_*.py
 
 # Exclude local Flutterwave database inspection script
 check_flutterwave_db.py
+# Additional production build exclusions
+*.bak_*
+*.encoding_repaired_candidate*.py
+*_inspection*.txt
+test_*.py
+add_payment_lifecycle_timestamps.sql

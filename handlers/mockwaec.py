@@ -329,6 +329,7 @@ def make_mockwaec_room_waiting_keyboard(
     has_subjects: bool = False,
     has_paid: bool = False,
     is_ready: bool = False,
+    context: ContextTypes.DEFAULT_TYPE | None = None,
 ) -> InlineKeyboardMarkup:
     rows = []
 
@@ -339,11 +340,21 @@ def make_mockwaec_room_waiting_keyboard(
         from os import getenv
         import urllib.parse
 
-        bot_username = getenv("BOT_USERNAME", "NaijaPrizeGateBot")
+        bot_username = "NaijaPrizeGateBot"
+        product_name = "NaijaPrizeGate"
+
+        if context is not None:
+            bot_data = context.application.bot_data
+            bot_username = (
+                bot_data.get("bot_username")
+                or context.bot.username
+                or bot_username
+            )
+            product_name = bot_data.get("product_name", product_name)
         invite_link = f"https://t.me/{bot_username}?start=wcroom_{safe_room_code}"
 
         share_text = (
-            "📝 Join my Mock WAEC room on NaijaPrizeGate!\n\n"
+            f"📝 Join my Mock WAEC room on {product_name}!\n\n"
             f"Room Code: {safe_room_code}\n"
             "Tap the link below to join:"
         )
@@ -1975,6 +1986,7 @@ async def mockwaec_subjects_continue_handler(update: Update, context: ContextTyp
             has_subjects=True,
             has_paid=bool((current_player or {}).get("has_paid")),
             is_ready=bool((current_player or {}).get("is_ready")),
+            context=context,
         )
 
         try:
@@ -2300,6 +2312,7 @@ async def refresh_mockwaec_host_waiting_room(
         has_subjects=True,
         has_paid=True,
         is_ready=True,
+        context=context,
     )
 
     try:
@@ -2558,6 +2571,7 @@ async def mockwaec_room_ready_handler(update: Update, context: ContextTypes.DEFA
         has_subjects=True,
         has_paid=True,
         is_ready=True,
+        context=context,
     )
 
     try:
@@ -2683,6 +2697,7 @@ async def mockwaec_room_join_handler(update: Update, context: ContextTypes.DEFAU
         has_subjects=has_subjects,
         has_paid=has_paid,
         is_ready=is_ready,
+        context=context,
     )
 
     try:
@@ -2774,6 +2789,7 @@ async def mockwaec_room_refresh_handler(update: Update, context: ContextTypes.DE
         has_subjects=has_subjects,
         has_paid=has_paid,
         is_ready=is_ready,
+        context=context,
     )
 
     try:
@@ -3567,6 +3583,13 @@ async def mockwaec_payment_success_handler(
         invitee_count = int(payment.get("invitee_count") or 0)
         required_player_count = int(payment.get("required_player_count") or 0)
         payer_user_id = int(payment.get("user_id") or 0)
+        telegram_user = update.effective_user
+        if not telegram_user or int(telegram_user.id) != payer_user_id:
+            await send_response(
+                "This payment belongs to a different Telegram account. "
+                "Please open it using the account that made the payment."
+            )
+            return
 
         try:
             subject_codes = json.loads(subject_codes_raw) if isinstance(subject_codes_raw, str) else subject_codes_raw
@@ -3777,6 +3800,7 @@ async def mockwaec_payment_success_handler(
             markup = make_mockwaec_room_waiting_keyboard(
                 is_host=True,
                 room_code=room_code,
+                context=context,
             )
 
             sent_message = None
@@ -3957,6 +3981,7 @@ async def mockwaec_payment_success_handler(
                 has_subjects=True,
                 has_paid=True,
                 is_ready=bool((current_player or {}).get("is_ready")),
+                context=context,
             )
 
             await send_response(
