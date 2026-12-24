@@ -9,7 +9,7 @@ from dotenv import load_dotenv
 load_dotenv()
 
 from fastapi import FastAPI, HTTPException, Request
-from telegram import Update
+from telegram import Update, BotCommand
 from telegram.ext import Application
 from telegram.request import HTTPXRequest
 
@@ -91,6 +91,12 @@ async def startup():
 
         await application.initialize()
         _application_initialized = True
+
+        await application.bot.set_my_commands([
+            BotCommand("start", "Start ScholarGate"),
+            BotCommand("help", "Help and instructions"),
+            BotCommand("contact", "Contact support"),
+        ])
 
         application.bot_data["username"] = EXAMPILOT_BOT_USERNAME
         application.bot_data["product_name"] = "ScholarGate"

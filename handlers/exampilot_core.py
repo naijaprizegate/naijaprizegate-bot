@@ -1,4 +1,4 @@
-import logging
+﻿import logging
 from html import escape
 
 from telegram import Update, InlineKeyboardButton, InlineKeyboardMarkup
@@ -40,6 +40,7 @@ from handlers.university import (
 from services.jamb_payments import get_jamb_payment
 from services.waec_payment_finalizer import get_waec_payment
 from services.university_payments import get_university_payment
+from handlers.support import support_conv, admin_reply
 
 
 logger = logging.getLogger(__name__)
@@ -476,6 +477,42 @@ async def exampilot_start(
 
 
 # ============================================================
+# /HELP
+# ============================================================
+
+async def exampilot_help(
+    update: Update,
+    context: ContextTypes.DEFAULT_TYPE,
+):
+    message = update.effective_message
+
+    if not message:
+        return
+
+    await message.reply_text(
+        "<b>ScholarGate Help and Instructions</b>\n\n"
+        "Welcome to ScholarGate! Follow these steps to get started:\n\n"
+        "<b>1. Start the bot</b>\n"
+        "Use /start to open the main menu.\n\n"
+        "<b>2. Choose a learning option</b>\n"
+        "- JAMB / UTME Practice\n"
+        "- WAEC / NECO Practice\n"
+        "- Mock JAMB examinations\n"
+        "- Mock WAEC / NECO examinations\n"
+        "- University Practice\n\n"
+        "<b>3. Follow the instructions</b>\n"
+        "Select your preferred examination or programme and "
+        "follow the on-screen instructions to continue.\n\n"
+        "<b>4. Tutorials</b>\n"
+        "Standalone tutorials are coming soon.\n\n"
+        "<b>5. Need assistance?</b>\n"
+        "Use /contact to send a message to our support team.\n\n"
+        "Use /start at any time to return to the main menu.",
+        parse_mode="HTML",
+    )
+
+
+# ============================================================
 # NAVIGATION CALLBACKS
 # ============================================================
 
@@ -564,6 +601,13 @@ def register_handlers(application: Application):
     application.add_handler(
         CommandHandler("start", exampilot_start)
     )
+
+    application.add_handler(
+        CommandHandler("help", exampilot_help)
+    )
+
+    application.add_handler(support_conv)
+    application.add_handler(CommandHandler("reply", admin_reply))
 
     application.add_handler(
         CallbackQueryHandler(
