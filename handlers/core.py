@@ -324,7 +324,7 @@ def build_main_menu_keyboard():
             [
                 InlineKeyboardButton(
                     "🎓 Education",
-                    callback_data="menu:education",
+                    url="https://t.me/ScholarGate_bot",
                 )
             ],
             [
