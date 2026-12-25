@@ -1,4 +1,8 @@
-﻿import logging
+﻿# =======================================
+# handlers/exampilot_core.py
+# ======================================
+
+import logging
 from html import escape
 
 from telegram import Update, InlineKeyboardButton, InlineKeyboardMarkup
@@ -68,6 +72,12 @@ def build_exampilot_main_keyboard():
             InlineKeyboardButton(
                 "Explore Education Options",
                 callback_data="menu:education",
+            )
+        ],
+        [
+            InlineKeyboardButton(
+                "📜 Terms & Conditions",
+                callback_data="legal:terms",
             )
         ],
     ])
@@ -537,6 +547,81 @@ async def exampilot_main_menu(
         parse_mode="HTML",
     )
 
+async def exampilot_terms_menu(
+    update: Update,
+    context: ContextTypes.DEFAULT_TYPE,
+):
+    query = update.callback_query
+
+    if not query:
+        return
+
+    await query.answer()
+
+    terms_text = (
+        "<b>📘 ScholarGate – Terms &amp; Conditions</b>\n\n"
+        "ScholarGate is an independent educational platform "
+        "that helps users prepare through practice questions "
+        "and learning resources. It is not affiliated with "
+        "JAMB, WAEC, NECO, universities or government "
+        "examination authorities.\n\n"
+
+        "<b>📚 Educational Services</b>\n"
+        "• JAMB, WAEC and NECO practice\n"
+        "• Mock examinations and university practice\n"
+        "• Tutorials and other learning resources as available\n\n"
+
+        "<b>🎁 Free and Paid Access</b>\n"
+        "• Newly registered users currently receive five free "
+        "questions on first registration.\n"
+        "• Some services require payment.\n"
+        "• Paid access is provided after successful payment "
+        "confirmation.\n\n"
+
+        "<b>⚖️ Responsible Use</b>\n"
+        "Use ScholarGate lawfully and for educational purposes. "
+        "Hacking, disrupting or misusing the platform is "
+        "not permitted.\n\n"
+
+        "<b>📖 Educational Disclaimer</b>\n"
+        "Practice materials support learning and revision. "
+        "They do not guarantee examination success or admission.\n\n"
+
+        "<b>🔐 Privacy</b>\n"
+        "Your information is handled in accordance with the "
+        "ScholarGate Privacy Policy.\n\n"
+
+        "By using ScholarGate, you agree to the applicable "
+        "Terms &amp; Conditions and Privacy Policy.\n\n"
+        "Please read the full documents below."
+    )
+
+    keyboard = InlineKeyboardMarkup([
+        [
+            InlineKeyboardButton(
+                "📜 Read Full Terms & Conditions",
+                url="https://naijaprizegate.github.io/scholargate/terms.html",
+            )
+        ],
+        [
+            InlineKeyboardButton(
+                "🔐 Read Full Privacy Policy",
+                url="https://naijaprizegate.github.io/scholargate/privacy.html",
+            )
+        ],
+        [
+            InlineKeyboardButton(
+                "⬅️ Back to Main Menu",
+                callback_data="menu:main",
+            )
+        ],
+    ])
+
+    await query.edit_message_text(
+        terms_text,
+        reply_markup=keyboard,
+        parse_mode="HTML",
+    )
 
 async def exampilot_education_menu(
     update: Update,
@@ -613,6 +698,13 @@ def register_handlers(application: Application):
         CallbackQueryHandler(
             exampilot_main_menu,
             pattern=r"^menu:main$",
+        )
+    )
+
+    application.add_handler(
+        CallbackQueryHandler(
+            exampilot_terms_menu,
+            pattern=r"^legal:terms$",
         )
     )
 
