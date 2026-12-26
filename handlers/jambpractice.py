@@ -1799,7 +1799,7 @@ async def jamb_buy_pack_handler(update: Update, context: ContextTypes.DEFAULT_TY
                 text("""
                     update jamb_payments
                     set
-                        payment_status = 'expired',
+                        payment_status = 'failed',
                         updated_at = now()
                     where payment_reference = :payment_reference
                         and lower(coalesce(payment_status, '')) = 'pending'

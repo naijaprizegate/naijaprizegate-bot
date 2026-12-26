@@ -554,8 +554,6 @@ async def _finalize_from_verified_data(
             mock_sessions_added=None,
         )
 
-        if payment:
-            await _process_referral_commission_if_needed(session, payment)
 
         return "JAMB", {
             "status": "successful" if payment else "error",
@@ -583,8 +581,6 @@ async def _finalize_from_verified_data(
             mock_sessions_added=None,
         )
 
-        if payment:
-            await _process_referral_commission_if_needed(session, payment)
 
         return "WAEC", {
             "status": "successful" if payment else "error",
@@ -623,8 +619,6 @@ async def _finalize_from_verified_data(
             mock_sessions_added=int(sessions),
         )
 
-        if payment:
-            await _process_referral_commission_if_needed(session, payment)
 
         return "WAECMOCKSUBJECT", {
             "status": "successful" if payment else "error",
@@ -663,8 +657,6 @@ async def _finalize_from_verified_data(
             mock_sessions_added=int(sessions),
         )
 
-        if payment:
-            await _process_referral_commission_if_needed(session, payment)
 
         return "JAMBMOCKSUBJECT", {
             "status": "successful" if payment else "error",
@@ -690,8 +682,6 @@ async def _finalize_from_verified_data(
             user_id=user_id,
         )
 
-        if payment:
-            await _process_referral_commission_if_needed(session, payment)
 
         return "MOCKJAMB", {
             "status": "successful" if payment else "error",
@@ -715,8 +705,6 @@ async def _finalize_from_verified_data(
             user_id=user_id,
         )
 
-        if payment:
-            await _process_referral_commission_if_needed(session, payment)
 
         return "MOCKWAEC", {
             "status": "successful" if payment else "error",

@@ -147,6 +147,16 @@ async def test_checkout_title_matches_product(
 @pytest.mark.parametrize(
     ("product_type", "amount", "expected_valid"),
     [
+        ("JAMB", 100, True),
+        ("JAMB", 200, True),
+        ("JAMB", 300, True),
+        ("JAMB", 400, True),
+        ("JAMB", 500, False),
+        ("WAEC", 100, True),
+        ("WAEC", 200, True),
+        ("WAEC", 300, True),
+        ("WAEC", 400, True),
+        ("WAEC", 500, False),
         ("UNIVERSITY", 100, True),
         ("UNIVERSITY", 200, True),
         ("UNIVERSITY", 300, True),
