@@ -32,7 +32,7 @@ if not BOT_TOKEN:
 bot = Bot(token=BOT_TOKEN)
 
 AIRTIME_LOOP_SECONDS = 60
-RETRY_NOTIFICATIONS_SECONDS = 60 * 60
+RETRY_NOTIFICATIONS_SECONDS = 30
 
 MAX_AIRTIME_RETRIES = 3
 AIRTIME_RETRY_COOLDOWN_MINUTES = 10
@@ -778,8 +778,113 @@ async def process_pending_airtime():
                     await session.rollback()
 
 async def retry_failed_notifications():
-    logger.debug("retry_failed_notifications running (implement as needed)")
-    await asyncio.sleep(0.1)
+    # Claim due notifications without holding database locks during Telegram calls.
+    async with get_async_session() as session:
+        result = await session.execute(
+            text("""
+                WITH due AS (
+                    SELECT id
+                    FROM public.payment_success_notification_queue
+                    WHERE (
+                        (status = 'pending' AND next_attempt_at <= now())
+                        OR
+                        (status = 'processing' AND lease_expires_at < now())
+                    )
+                    ORDER BY next_attempt_at, created_at
+                    LIMIT 10
+                    FOR UPDATE SKIP LOCKED
+                )
+                UPDATE public.payment_success_notification_queue AS q
+                SET status = 'processing',
+                    attempt_count = q.attempt_count + 1,
+                    lease_expires_at = now() + interval '2 minutes',
+                    updated_at = now()
+                FROM due
+                WHERE q.id = due.id
+                RETURNING
+                    q.id,
+                    q.payment_reference,
+                    q.product_type,
+                    q.telegram_user_id,
+                    q.amount_or_units,
+                    q.attempt_count
+            """)
+        )
+        jobs = [dict(row) for row in result.mappings().all()]
+        await session.commit()
+
+    if not jobs:
+        return
+
+    # Reuse the same sender used by the payment router.
+    from routes.payments_router import _send_payment_success_message
+
+    for job in jobs:
+        delivered = False
+        error_message = None
+
+        try:
+            delivered = await _send_payment_success_message(
+                tg_id=int(job["telegram_user_id"]),
+                product_type=job["product_type"],
+                amount_or_units=int(job["amount_or_units"]),
+            )
+            if not delivered:
+                error_message = "Telegram sender reported delivery failure"
+        except Exception as exc:
+            error_message = str(exc)[:1000]
+            logger.exception(
+                "Payment notification worker failed | reference=%s",
+                job["payment_reference"],
+            )
+
+        async with get_async_session() as session:
+            if delivered:
+                await session.execute(
+                    text("""
+                        UPDATE public.payment_success_notification_queue
+                        SET status = 'sent',
+                            sent_at = now(),
+                            lease_expires_at = NULL,
+                            last_error = NULL,
+                            updated_at = now()
+                        WHERE id = :id AND status = 'processing'
+                    """),
+                    {"id": job["id"]},
+                )
+                logger.info(
+                    "Payment notification delivered | reference=%s | product=%s",
+                    job["payment_reference"],
+                    job["product_type"],
+                )
+            else:
+                delay_seconds = min(
+                    1800,
+                    30 * (2 ** min(int(job["attempt_count"]) - 1, 6)),
+                )
+                await session.execute(
+                    text("""
+                        UPDATE public.payment_success_notification_queue
+                        SET status = 'pending',
+                            next_attempt_at = now() + (:delay_seconds * interval '1 second'),
+                            lease_expires_at = NULL,
+                            last_error = :last_error,
+                            updated_at = now()
+                        WHERE id = :id AND status = 'processing'
+                    """),
+                    {
+                        "id": job["id"],
+                        "delay_seconds": delay_seconds,
+                        "last_error": (error_message or "Unknown delivery failure")[:1000],
+                    },
+                )
+                logger.warning(
+                    "Payment notification queued for retry | reference=%s | delay=%s seconds",
+                    job["payment_reference"],
+                    delay_seconds,
+                )
+
+            await session.commit()
 
 
 async def retry_failed_notifications_loop():

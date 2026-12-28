@@ -11,7 +11,7 @@ from decimal import Decimal, InvalidOperation
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import HTMLResponse, JSONResponse
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy import select
+from sqlalchemy import text, select
 from telegram import Bot, InlineKeyboardButton, InlineKeyboardMarkup
 
 from db import get_session
@@ -214,7 +214,7 @@ async def _send_payment_success_message(
     tg_id: int,
     product_type: str,
     amount_or_units: int,
-) -> None:
+) -> bool:
     bot_token = BOT_TOKEN if product_type == "TRIVIA" else EXAMPILOT_BOT_TOKEN
     bot_name = "NaijaPrizeGate" if product_type == "TRIVIA" else "ScholarGate"
 
@@ -224,7 +224,7 @@ async def _send_payment_success_message(
             bot_name,
             product_type,
         )
-        return
+        return False
 
     try:
         bot = Bot(token=bot_token)
@@ -296,17 +296,72 @@ async def _send_payment_success_message(
             )
 
         else:
-            return
+            logger.warning("Unsupported payment notification product: %s", product_type)
+            return False
 
         await bot.send_message(
             chat_id=tg_id,
             text=text,
             parse_mode="Markdown",
         )
+        logger.info("Telegram payment notification sent to user %s for %s", tg_id, product_type)
+        return True
 
     except Exception as e:
         logger.warning("Telegram success message failed for user %s: %s", tg_id, e)
+        return False
 
+
+
+
+async def _queue_payment_success_notification(
+    session: AsyncSession,
+    tx_ref: str,
+    product_type: str,
+    info: dict,
+) -> None:
+    amount_fields = {
+        "JAMB": "credits",
+        "WAEC": "credits",
+        "JAMBMOCKSUBJECT": "mock_sessions",
+        "WAECMOCKSUBJECT": "mock_sessions",
+        "TRIVIA": "tries",
+        "MOCKJAMB": "display_amount",
+        "MOCKWAEC": "display_amount",
+        "UNIVERSITY": "credits",
+        "UNIVERSITYMOCKCOURSE": "mock_sessions",
+    }
+    field = amount_fields.get(product_type)
+    if not field or not info.get("tg_id"):
+        logger.warning(
+            "Cannot queue payment notification: tx_ref=%s product=%s",
+            tx_ref,
+            product_type,
+        )
+        return
+
+    amount = int(info.get(field) or 0)
+    await session.execute(
+        text("""
+            INSERT INTO public.payment_success_notification_queue
+                (payment_reference, product_type, telegram_user_id, amount_or_units)
+            VALUES
+                (:payment_reference, :product_type, :telegram_user_id, :amount_or_units)
+            ON CONFLICT (payment_reference, product_type) DO NOTHING
+        """),
+        {
+            "payment_reference": tx_ref,
+            "product_type": product_type,
+            "telegram_user_id": int(info["tg_id"]),
+            "amount_or_units": amount,
+        },
+    )
+    await session.commit()
+    logger.info(
+        "Payment success notification queued: tx_ref=%s product=%s",
+        tx_ref,
+        product_type,
+    )
 
 
 async def _send_referral_reward_notifications(
@@ -1602,73 +1657,12 @@ async def flutterwave_webhook(
             }
         )
 
-    if info.get("credited_now"):
-        if product_type == "JAMB":
-            await _send_payment_success_message(
-                tg_id=int(info["tg_id"]),
-                product_type="JAMB",
-                amount_or_units=int(info["credits"]),
-            )
-
-        elif product_type == "WAEC":
-            await _send_payment_success_message(
-                tg_id=int(info["tg_id"]),
-                product_type="WAEC",
-                amount_or_units=int(info["credits"]),
-            )
-
-        elif product_type == "JAMBMOCKSUBJECT":
-            await _send_payment_success_message(
-                tg_id=int(info["tg_id"]),
-                product_type="JAMBMOCKSUBJECT",
-                amount_or_units=int(info["mock_sessions"]),
-            )
-
-        elif product_type == "WAECMOCKSUBJECT":
-            await _send_payment_success_message(
-                tg_id=int(info["tg_id"]),
-                product_type="WAECMOCKSUBJECT",
-                amount_or_units=int(info["mock_sessions"]),
-            )
-
-        elif product_type == "TRIVIA":
-            await _send_payment_success_message(
-                tg_id=int(info["tg_id"]),
-                product_type="TRIVIA",
-                amount_or_units=int(info["tries"]),
-            )
-
-        elif product_type == "MOCKJAMB":
-            await _send_payment_success_message(
-                tg_id=int(info["tg_id"]),
-                product_type="MOCKJAMB",
-                amount_or_units=int(
-                    info.get("display_amount") or 0
-                ),
-            )
-
-        elif product_type == "MOCKWAEC":
-            await _send_payment_success_message(
-                tg_id=int(info["tg_id"]),
-                product_type="MOCKWAEC",
-                amount_or_units=int(
-                    info.get("display_amount") or 0
-                ),
-            )
-
-        elif product_type == "UNIVERSITY":
-            await _send_payment_success_message(
-                tg_id=int(info["tg_id"]),
-                product_type="UNIVERSITY",
-                amount_or_units=int(info.get("credits") or 0),
-            )
-
-        elif product_type == "UNIVERSITYMOCKCOURSE":
-            await _send_payment_success_message(
-                tg_id=int(info["tg_id"]),
-                product_type="UNIVERSITYMOCKCOURSE",
-                amount_or_units=int(info.get("mock_sessions") or 0),
-            )
+    await _queue_payment_success_notification(
+        session=session,
+        tx_ref=tx_ref,
+        product_type=product_type,
+        info=info,
+    )
 
     return JSONResponse({"status": "success"})
 
@@ -1738,63 +1732,12 @@ async def flutterwave_redirect(
             )
 
             if info.get("status") == "successful":
-                if info.get("credited_now"):
-                    if product_type == "JAMB":
-                        await _send_payment_success_message(
-                            tg_id=int(info["tg_id"]),
-                            product_type="JAMB",
-                            amount_or_units=int(info["credits"]),
-                        )
-                    elif product_type == "WAEC":
-                        await _send_payment_success_message(
-                            tg_id=int(info["tg_id"]),
-                            product_type="WAEC",
-                            amount_or_units=int(info["credits"]),
-                        )
-                    elif product_type == "JAMBMOCKSUBJECT":
-                        await _send_payment_success_message(
-                            tg_id=int(info["tg_id"]),
-                            product_type="JAMBMOCKSUBJECT",
-                            amount_or_units=int(info["mock_sessions"]),
-                        )
-                    elif product_type == "WAECMOCKSUBJECT":
-                        await _send_payment_success_message(
-                            tg_id=int(info["tg_id"]),
-                            product_type="WAECMOCKSUBJECT",
-                            amount_or_units=int(info["mock_sessions"]),
-                        )
-                    elif product_type == "TRIVIA":
-                        await _send_payment_success_message(
-                            tg_id=int(info["tg_id"]),
-                            product_type="TRIVIA",
-                            amount_or_units=int(info["tries"]),
-                        )
-                    elif product_type == "MOCKJAMB":
-                        await _send_payment_success_message(
-                            tg_id=int(info["tg_id"]),
-                            product_type="MOCKJAMB",
-                            amount_or_units=int(info.get("display_amount") or 0),
-                        )
-
-                    elif product_type == "MOCKWAEC":
-                        await _send_payment_success_message(
-                            tg_id=int(info["tg_id"]),
-                            product_type="MOCKWAEC",
-                            amount_or_units=int(info.get("display_amount") or 0),
-                        )
-
-                    elif product_type == "UNIVERSITY":
-                        await _send_payment_success_message(
-                            tg_id=int(info["tg_id"]),
-                            product_type="UNIVERSITY",
-                            amount_or_units=int(info.get("credits") or 0),
-                        )
-                    elif product_type == "UNIVERSITYMOCKCOURSE":
-                        await _send_payment_success_message(
-                            tg_id=int(info["tg_id"]),
-                            product_type="UNIVERSITYMOCKCOURSE",
-                            amount_or_units=int(info.get("mock_sessions") or 0),
-                        )
+                await _queue_payment_success_notification(
+                    session=session,
+                    tx_ref=tx_ref,
+                    product_type=product_type,
+                    info=info,
+                )
 
                 if product_type == "JAMBMOCKSUBJECT":
                     mock_sessions = int(info.get("mock_sessions") or 0)
